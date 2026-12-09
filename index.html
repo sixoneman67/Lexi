@@ -4,6 +4,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#FAF9F5">
@@ -16,99 +17,222 @@
      颜色只给"正在发生"；等级只走字重/墨深轴；结构线 1px --ink18 */
   :root {
     --paper:#FAF9F5; --ink:#2A2722;
-    --ink55:rgba(42,39,34,.55); --ink18:rgba(42,39,34,.18);
-    --accent:#3B6EF6;
+    /* 桌面即纸：外层不另设"桌面色"，恒等于当前纸色。
+       四个主题只改 --paper，全屏底色 / 设备外圈 / 回弹露底自动跟随，不留白边。 */
+    --desk:var(--paper);
+    /* 三档墨色轴：等级只走墨深，不走彩色
+       --ink   主文 / 关键              10–14:1
+       --ink2  次要文字（必须可读）      5.7–7:1  ← 释义、例句、标签、导航
+       --ink18 结构线 / 刻度 / 禁用 / 占位 ~1.4:1，永不用于文字 */
+    --ink2:rgba(42,39,34,.78); --ink18:rgba(42,39,34,.18);
+    /* 解析区（B 方案）专用：--line 是"看得见"的结构线（~2.6:1，只用于线条，
+       永不用于文字）；--panel 卡片淡底；--chip 标签底。四主题各给一份。 */
+    --line:rgba(42,39,34,.
+34); --panel:#F1EFE9; --chip:#E7E4DB;
+    /* 记号笔：只给「这句可解析」的整句淡底，仍走墨深轴、不上彩色。
+       --marker 常驻「这句可解析」，--markerOn 是按下 / 命中时的选中态。 */
+    --marker:rgba(42,39,34,.10); --markerOn:rgba(42,39,34,.27);
+    --accent:#2C3E50;   /* 纸白主题色：深蓝灰，替代原来的亮蓝 #3B6EF6 */
     --g1:12px; --g2:24px; --g4:48px; --indent:28px; --pad:20px;
     --ease:cubic-bezier(0.32,0.72,0,1);
+    /* 安全区：viewport-fit=cover 下由系统注入；集中成变量，真机与预览都可核对 */
+    --saTop:env(safe-area-inset-top, 0px);
+    --saBottom:env(safe-area-inset-bottom, 0px);
+    --saLeft:env(safe-area-inset-left, 0px);
+    --saRight:env(safe-area-inset-right, 0px);
   }
   * { margin:0; padding:0; box-sizing:border-box; }
-  html,body { height:100%; background:#E9E6DF; }
-  body { font-family:Georgia,"Times New Roman","Songti SC",serif; }
+  html,body { height:100%; background:var(--desk); }
+  body { font-family:Georgia,"Times New Roman","PingFang SC",serif; }
   #device { width:390px; height:844px; margin:24px auto; background:var(--paper); color:var(--ink);
-    border-radius:24px; overflow:hidden; position:relative; box-shadow:0 0 0 8px #DDD9D0; }
+    border-radius:24px; overflow:hidden; position:relative;
+    /* 与全屏纸色同色，只留 1px 主题内色细线与极淡投影，不再有白色硬边 */
+    box-shadow:0 0 0 1px var(--ink18), 0 18px 44px rgba(0,0,0,.06); }
   .screen { position:absolute; inset:0; background:var(--paper); overflow-y:auto;
     transform:translateX(100%); transition:transform 350ms var(--ease); visibility:hidden; }
   .screen.active { transform:none; visibility:visible; }
   #lib.screen { transform:none; }         /* 库是根，不参与右滑进场 */
+  /* 阅读滚动容器：关掉浏览器自动滚动锚定（否则与手工补偿叠加会反向跳），
+     并锁定瞬时滚动，保证 scrollTop 直接赋值不被平滑化。 */
+  #read { overflow-anchor:none; scroll-behavior:auto; }
   ::-webkit-scrollbar { display:none; }
   button { font-family:inherit; background:none; border:none; cursor:pointer; color:inherit;
     touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
   .row, .import, .cancel, .act { touch-action:manipulation; }
 
-  /* ===== 顶行 ===== */
-  .top { position:sticky; top:0; z-index:5; background:var(--paper);
-    display:flex; align-items:baseline; gap:var(--g1);
-    padding:28px var(--pad) var(--g1); font-size:12px; font-family:-apple-system,"PingFang SC",sans-serif; }
-  .top .back { color:var(--ink55); font-size:20px; line-height:1; padding:0 4px; }
-  .top .ttl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink55); }
-  .top .count { color:var(--ink55); white-space:nowrap; }
-  .top .count.zero { color:var(--ink18); }
+  /* ===== 顶栏：固定顶部 · 毛玻璃半透明 · Flex 两端对齐 · h-16 =====
+     布局 / 尺寸 / 图标 / 交互四主题统一；配色由 --navBg 等变量按纸色分流：
+       夜墨 = zinc-800 深胶囊 + zinc-50 图标（用户指定方案）；
+       纸白 / 暖黄 / 浅灰 = 仿照同形态，换淡墨底 + 墨色图标，融入纸面。
+     图标为 lucide (ISC) 官方 SVG，与 lucide-react 的 <Menu/> <ALargeSmall/>
+     <Search/> <Apple/> <ArrowLeft/> 逐像素同款；内联以便离线可用。
+     h-16=64px · px-4=16px · w-10/h-10=40px · rounded-full · flex-1 truncate */
+  .top { position:sticky; top:0; z-index:5;
+    height:calc(64px + var(--saTop));
+    padding:var(--saTop) calc(16px + var(--saRight)) 0 calc(16px + var(--saLeft));
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    background:var(--topGlass);
+    -webkit-backdrop-filter:blur(24px) saturate(1.4);
+    backdrop-filter:blur(24px) saturate(1.4);
+    border-bottom:1px solid var(--ink18);
+    font-size:12px; font-family:"PingFang SC",-apple-system,sans-serif; }
+  /* 中间标题：Georgia 衬线 · flex-1 · 居中 · 过长省略 */
+  .top .ttl { flex:1 1 auto; min-width:0; text-align:center;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    font-family:Georgia,"Times New Roman","PingFang SC",serif;
+    font-size:15px; line-height:1.3; color:var(--ink); }
+  /* 左上：w-10 h-10 rounded-full 圆形按钮 */
+  .top .nav-circle { flex:0 0 auto; width:40px; height:40px; padding:0;
+    border-radius:9999px; background:var(--navBg); color:var(--navFg);
+    display:inline-flex; align-items:center; justify-content:center;
+    -webkit-tap-highlight-color:transparent;
+    transition:background-color 180ms var(--ease), transform 180ms var(--ease); }
+  .top .nav-circle:hover  { background:var(--navBgHover); }
+  .top .nav-circle:active { background:var(--navBgActive); transform:scale(.94); }
+  .top .nav-circle.on     { background:var(--navBgActive); }
+  /* 右上：h-10 rounded-full 胶囊按钮组 */
+  .top .nav-pill { flex:0 0 auto; display:inline-flex; align-items:center;
+    height:40px; padding:0 2px; border-radius:9999px; background:var(--navBg); }
+  .top .pill-btn { position:relative; flex:0 0 auto;
+    width:38px; height:36px; padding:0; border-radius:9999px;
+    background:transparent; color:var(--navFg);
+    display:inline-flex; align-items:center; justify-content:center;
+    -webkit-tap-highlight-color:transparent;
+    transition:background-color 180ms var(--ease), color 180ms var(--ease); }
+  .top .pill-btn:hover  { background:var(--navBgHover); }
+  .top .pill-btn:active { background:var(--navBgActive); }
+  .top .pill-btn.on     { background:var(--navBgActive); }
+  .top .pill-btn.zero   { opacity:.45; }
+  /* lucide 线描图标：24 网格 / stroke 2 / round cap+join */
+  .top svg.lucide { display:block; fill:none; stroke:currentColor; stroke-width:2;
+    stroke-linecap:round; stroke-linejoin:round; }
+  .top .nav-circle svg.lucide { width:20px; height:20px; }
+  .top .pill-btn  svg.lucide { width:18px; height:18px; }
+  /* 果数角标：图标右下角 */
+  .top .pill-fruit .fc-n { position:absolute; right:1px; bottom:1px;
+    min-width:14px; height:14px; padding:0 3px; box-sizing:border-box;
+    border-radius:7px; background:var(--badgeBg); color:var(--badgeFg);
+    font-family:"PingFang SC",-apple-system,sans-serif;
+    font-size:9px; font-weight:600; line-height:14px; text-align:center;
+    font-variant-numeric:tabular-nums; }
 
   /* ===== 文章库：纯文本流 + 间距，无卡片无边框 ===== */
   .lib { padding:var(--g2) var(--pad) calc(48px + env(safe-area-inset-bottom, 0px)); }
-  .lib .brand { font-size:12px; color:var(--ink55); margin-bottom:var(--g1); }
+  .lib .brand { font-size:12px; color:var(--ink2); margin-bottom:var(--g1); }
   .lib .brand b { color:var(--ink); font-weight:600; }
   .art { padding:var(--g2) 0; cursor:pointer; }
   .art .t { font-size:15px; line-height:1.5; color:var(--ink); }
-  .art .m { font-size:12px; color:var(--ink55); margin-top:4px; display:flex; gap:var(--g2); }
+  .art .m { font-size:12px; color:var(--ink2); margin-top:4px; display:flex; gap:var(--g2); }
   /* 状态优先级：有未消化果 → 标题加粗（墨更实）；全退休 → 整行淡出（复用退休态语义） */
   .art.pending .t { font-weight:600; }
   .art.faded { opacity:.45; }
   .art.faded .t { font-weight:400; }
   .lib .import { display:block; text-align:left; padding:var(--g1) 0;
-    font-size:12px; color:var(--ink55); }
+    font-size:12px; color:var(--ink2); }
 
   /* ===== 正文 ===== */
   .body { padding:var(--g2) var(--pad) 0; font-size:var(--fs,22px); line-height:1.6;
-    -webkit-touch-callout:none; }   /* 长按不出系统拷贝菜单，只留自定义划词栏 */
+    -webkit-touch-callout:none; }   /* 仅抑制链接/图片长按气泡；文字选区菜单属 WebKit 原生层，此属性管不了 */
+  /* 长按查句子：正文整体不可选 → 系统选区没有产生条件，原生菜单从源头不出现。
+     绝不加到 body / 输入框 / Aa 面板 / 导入层；解析卡片内部单独恢复为可选。 */
+  #article { -webkit-user-select:none; user-select:none; }
+  #article .fruit-zone, #article .fruit-zone * { -webkit-user-select:text; user-select:text; }
   .body p { margin-bottom:var(--g2); }
+  /* 句子容器：inline，不改行高不占布局。
+     可解析的长难句只给一层「记号笔」整句淡底，不留下划线；
+     圆角 + .1em 呼吸（padding/margin 相消，正文占位一个像素都不变）；
+     跨行用 box-decoration-break:clone，让每一行的色块都是独立圆角。 */
+  .sent { -webkit-tap-highlight-color:transparent;
+    padding:0 .1em; margin:0 -.1em;
+    -webkit-box-decoration-break:clone; box-decoration-break:clone; }
+  .sent.key { background:var(--marker); border-radius:4px; }
+  /* 选中态由 App 自绘：系统文字选区被 user-select:none 从源头取消（iOS 原生
+     菜单属 WebKit 层，JS 拦不住），所以不会有蓝色选区，改由底色加深来回答
+     「我按到这句了」。press = 手指按住，on = 卡片打开，同一档深底连续过渡。 */
+  .sent.press, .sent.on { background:var(--markerOn); border-radius:4px; }
   .w { cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
   .w.adv { font-weight:600; }
-  .w.flash { color:var(--accent); }          /* 点击瞬间的"正在发生" */
-  .dagger { font-size:12px; color:var(--ink55); vertical-align:super; cursor:pointer;
-    -webkit-tap-highlight-color:transparent; user-select:none; touch-action:manipulation; }
-  /* 划选短语 → 极简 [ 查询 ] 浮钮 */
-  #selQ { position:absolute; z-index:50; display:none; background:var(--paper);
-    border:1px solid var(--ink18); border-radius:14px; padding:6px 14px;
-    font-family:inherit; font-size:13px; color:var(--ink); cursor:pointer;
-    touch-action:manipulation; -webkit-tap-highlight-color:transparent;
-    box-shadow:0 2px 10px rgba(0,0,0,.08); }
+  .dagger { font-size:14px; color:var(--ink2); vertical-align:super; cursor:pointer;
+    position:relative; display:inline-block; line-height:1;
+    -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none;
+    touch-action:manipulation; }
+  /* 视觉仍是一枚小 †；命中区由伪元素撑到 44×44（iOS 最小触点），且不占行内布局 */
+  .dagger::after { content:""; position:absolute; left:50%; top:50%;
+    transform:translate(-50%,-50%); width:44px; height:44px; border-radius:50%; }
+  .dagger:active::after { background:var(--ink18); }   /* 点中即给反馈，不再怀疑"按到没" */
+  /* 展开态：† 与下方解析卡片呼应，墨实加粗，形成"这里开着"的空间记忆 */
+  .dagger.on { color:var(--ink); font-weight:600; }
 
-  /* ===== 果实区：随文流，结构线分层 ===== */
-  .fruit-zone { margin:calc(-1*var(--g1)) 0 var(--g2) var(--indent);
-    padding-left:var(--g1); border-left:1px solid var(--ink18);
-    display:none; }
+  /* ===== 果实区（B 方案）：标题条锚定 + 编号条目 + 两级信息 =====
+     主行 17px 墨实 / 释义 14px ink2 / 原句・例句・延伸折进 ▸；
+     旧的两条嵌套竖线与 7 类同级 12px 小字全部退场，但信息一条不删
+     （折区 + 元信息行）。结构线改用 --line（可见），不再用 1.4:1 的 --ink18。 */
+  .fruit-zone { margin:calc(-1*var(--g1)) 0 var(--g2) var(--indent); display:none; }
   .fruit-zone.on { display:block; animation:open 200ms var(--ease); }
-  @keyframes open { from { opacity:0; transform:translateY(-.4em); } }
-  .fruit { font-size:15px; line-height:1.5; margin-bottom:var(--g1); }
-  .fruit .quote { font-size:12px; color:var(--ink55); margin-bottom:2px; }
-  .fruit .skeleton-l { font-weight:600; }
-  .fruit .para-l { font-size:12px; color:var(--ink55); }
-  .fruit .ext { font-size:12px; color:var(--ink55); margin-top:2px; cursor:pointer; }
-  .fruit .ext-list { display:none; font-size:12px; color:var(--ink55); margin-top:2px; }
-  .fruit .ext-list.on { display:block; }
-  .fruit .meta { font-size:12px; margin-top:2px; }
-  .fruit.ai .meta { color:var(--ink55); }    /* AI 的果更淡 */
-  .fruit.me .meta { color:var(--ink); }      /* 我的果更实 */
-  /* 重叠分层：词果比句果再深一档（词的从属层级比句更低），共用父级结构线，不新开线 */
-  .fruit.me { margin-left:var(--g1); padding-left:var(--g1); border-left:1px solid var(--ink18); }
-  .more-tip { font-size:12px; color:var(--ink55); cursor:pointer; }
+  @keyframes open { from { opacity:0; } }   /* 纯淡入：去掉位移，测量与视觉都不跳 */
+  .b-card { background:var(--panel); border-left:3px solid var(--ink2);
+    border-radius:10px; padding:0 16px 6px; }
+  .b-bar { display:flex; align-items:baseline; gap:8px;
+    padding:12px 0 10px; border-bottom:1px solid var(--line); }
+  .b-bar .lbl { font-size:12px; font-weight:600; letter-spacing:.1em; color:var(--ink); }
+  .b-bar .n { font-size:11px; line-height:1.4; color:var(--paper);
+    background:var(--ink2); border-radius:9px; padding:1px 7px; }
+  .b-bar .fold { margin-left:auto; font-size:12px; color:var(--ink2);
+    cursor:pointer; touch-action:manipulation; }
+  .b-bar .fold:hover { color:var(--ink); }
+  .b-item { display:flex; gap:12px; padding:13px 0; border-bottom:1px solid var(--line); }
+  .b-item:last-of-type { border-bottom:none; }
+  .b-num { font:11px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:var(--ink2); padding-top:3px; min-width:20px; }
+  .b-main { flex:1; min-width:0; }
+  .b-lead { font-size:17px; line-height:1.5; font-weight:600; color:var(--ink); margin-bottom:5px; }
+  .b-lead .tag { font-size:11px; font-weight:400; color:var(--ink2);
+    background:var(--chip); border-radius:4px; padding:1px 6px; margin-left:6px; white-space:nowrap; }
+  .b-gloss { font-size:14px; line-height:1.65; color:var(--ink2); }
+  .b-gloss .w-sep { color:var(--ink18); margin:0 4px; }
+  .b-more { font-size:12px; line-height:1.6; color:var(--ink2); margin-top:7px;
+    cursor:pointer; touch-action:manipulation; }
+  .b-more::after { content:" ▸"; }
+  .b-more.on::after { content:" ▴"; }
+  .b-more:hover { color:var(--ink); }
+  .b-foldbody { display:none; margin-top:8px; padding-top:8px;
+    border-top:1px dashed var(--line); }
+  .b-foldbody.on { display:block; animation:open 180ms var(--ease); }
+  .b-replay { font-size:14px; line-height:1.6; color:var(--ink); margin-bottom:6px; }
+  .b-replay b { font-weight:600; }
+  .b-ex { font-size:13px; line-height:1.6; color:var(--ink2); margin-top:3px; }
+  .b-ex::before { content:"· "; }
+  .b-meta { font-size:12px; color:var(--ink2); margin-top:8px; text-align:right; }
+  .b-item.retry { cursor:pointer; }
+  /* 长按命中：卡片顶部常驻「本句」完整原句（可复制，补回正文不可选的代价） */
+  .b-current { padding:12px 0 11px; border-bottom:1px solid var(--line); }
+  .b-cur-lbl { font-size:11px; letter-spacing:.1em; color:var(--ink2); margin-bottom:6px; }
+  .b-cur-q { font-size:14px; line-height:1.6; color:var(--ink); }
+  .b-item.focus { box-shadow:inset 2px 0 0 var(--ink2); padding-left:10px; }
+  .b-item.focus .b-num { color:var(--ink); }
+  .b-bar .copy-sent { margin-left:14px; font-size:12px; color:var(--ink2);
+    cursor:pointer; touch-action:manipulation; }
+  .b-bar .copy-sent:hover { color:var(--ink); }
+  /* 生成态 / 失败态沿用原有省略号与告警色，只换承载容器 */
+  .b-gloss .gen { font-size:13px; }
+  .b-gloss .err-link { font-size:13px; }
 
-  /* 英译英/英译中切换：顶行里的一个文字开关，当前语言墨实，另一侧墨淡 */
+
+  /* 旧版顶行 EN｜CN 文字开关样式（开关已收进 Aa 面板，保留兼容） */
   .langsw { font-size:12px; color:var(--ink18); white-space:nowrap; touch-action:manipulation; }
-  .langsw span { color:var(--ink55); padding:0 2px; }
+  .langsw span { color:var(--ink2); padding:0 2px; }
   .langsw span.on { color:var(--ink); font-weight:600; }
   /* 点击即生成：12px 步进省略号，有事件才有动画 */
-  .gen { font-size:12px; color:var(--ink55); margin-top:2px; }
+  .gen { font-size:12px; color:var(--ink2); margin-top:2px; }
   .gen::after { content:"…"; display:inline-block; overflow:hidden; vertical-align:bottom;
     width:0; animation:dots 1.2s steps(4) infinite; }
   /* 例句：12px 淡墨，缩进一档 */
-  .ex-l { font-size:12px; color:var(--ink55); padding-left:var(--g1); margin-top:2px; line-height:1.5; }
+  .ex-l { font-size:12px; color:var(--ink2); padding-left:var(--g1); margin-top:2px; line-height:1.5; }
   .ex-l::before { content:"· "; }
   .card .ex-l { padding-left:var(--indent); }
 
   #apiBox { padding:var(--g1) 0; }
-  .lvl { font-size:12px; color:var(--ink55); margin-top:var(--g1); cursor:default; }
+  .lvl { font-size:12px; color:var(--ink2); margin-top:var(--g1); cursor:default; }
   .lvl span { cursor:pointer; touch-action:manipulation; }
   .lvl span.on { color:var(--ink); font-weight:600; }
   #apiBox input { width:100%; border:none; background:none; outline:none; font-family:inherit;
@@ -120,43 +244,43 @@
 
   /* ===== 文尾收束 ===== */
   .end { padding:var(--g1) var(--pad) calc(48px + env(safe-area-inset-bottom, 0px)); font-size:15px; }
-  .end .go { display:block; text-align:left; padding:var(--g1) 0; color:var(--ink55); font-size:15px; }
+  .end .go { display:block; text-align:left; padding:var(--g1) 0; color:var(--ink2); font-size:15px; }
   .end .go.done { color:var(--ink18); }
 
   /* ===== 消化视图 ===== */
   .digest { padding:0 var(--pad) calc(48px + env(safe-area-inset-bottom, 0px)); }
-  .digest .hint { font-size:12px; color:var(--ink55); padding:var(--g1) 0; }
+  .digest .hint { font-size:12px; color:var(--ink2); padding:var(--g1) 0; }
   .card { margin-bottom:var(--g2); transition:opacity 350ms var(--ease); }
-  .card .quote { font-size:12px; color:var(--ink55); line-height:1.55; margin-bottom:var(--g1); cursor:pointer; }
+  .card .quote { font-size:12px; color:var(--ink2); line-height:1.55; margin-bottom:var(--g1); cursor:pointer; }
   .card .quote b { color:var(--ink); font-weight:600; }
   .card .replay { font-size:15px; line-height:1.6; margin-bottom:var(--g1); }
-  .card .replay .clause { color:var(--ink55); }
+  .card .replay .clause { color:var(--ink2); }
   .card .skeleton { font-size:15px; font-weight:600; line-height:1.6; margin-bottom:var(--g1); padding-left:var(--indent); }
-  .card .skeleton .lbl { font-weight:400; font-size:12px; color:var(--ink55); margin-right:var(--g1); }
-  .card .skeleton .tag { display:block; font-weight:400; font-size:12px; color:var(--ink55); margin-top:2px; }
-  .card .para { font-size:12px; color:var(--ink55); padding-left:var(--indent); margin-bottom:var(--g1); }
-  .card .meta { font-size:12px; color:var(--ink55); padding-left:var(--indent);
+  .card .skeleton .lbl { font-weight:400; font-size:12px; color:var(--ink2); margin-right:var(--g1); }
+  .card .skeleton .tag { display:block; font-weight:400; font-size:12px; color:var(--ink2); margin-top:2px; }
+  .card .para { font-size:12px; color:var(--ink2); padding-left:var(--indent); margin-bottom:var(--g1); }
+  .card .meta { font-size:12px; color:var(--ink2); padding-left:var(--indent);
     display:flex; gap:var(--g2); align-items:baseline; }
   .card .meta .src-me { color:var(--ink); }
   .card .meta .retire { margin-left:auto; }
   .card .meta .retire:hover { color:var(--ink); }
-  .card.retired { opacity:.45; }
+  .card.retired { opacity:.55; }
   .card.retired .replay, .card.retired .skeleton { text-decoration:line-through; text-decoration-thickness:1px; }
   .card.retired .retire { color:var(--ink18); }
-  .card.retired .quote b { color:var(--ink55); }
+  .card.retired .quote b { color:var(--ink2); }
 
   /* ===== 导入层 / 萃取确认层：整层纸张，无卡片无表单框 ===== */
   #import,#confirm { position:absolute; inset:0; background:var(--paper); z-index:10; display:none;
     padding:calc(28px + env(safe-area-inset-top, 0px)) var(--pad) var(--g4); overflow-y:auto;
-    font-family:-apple-system,"PingFang SC",sans-serif; }
+    font-family:"PingFang SC",-apple-system,sans-serif; }
   #import.on,#confirm.on { display:block; }
-  #import .row { font-size:15px; line-height:1.5; padding:var(--g2) 0; color:var(--ink55); cursor:pointer; }
+  #import .row { font-size:15px; line-height:1.5; padding:var(--g2) 0; color:var(--ink2); cursor:pointer; }
   #import .row.open { color:var(--ink); }
   #import textarea,#import .url-in { width:100%; border:none; background:none; outline:none;
     font-family:inherit; font-size:15px; line-height:1.6; color:var(--ink);
     caret-color:var(--accent); border-bottom:1px solid var(--ink18); padding:var(--g1) 0; resize:none; }
   #import textarea:focus,#import .url-in:focus { border-bottom-color:var(--accent); }
-  #import .tip,#confirm .tip { font-size:12px; color:var(--ink55); margin-top:var(--g1); }
+  #import .tip,#confirm .tip { font-size:12px; color:var(--ink2); margin-top:var(--g1); }
   /* 警告色：唯一一次破例。铁锈色系，纸面上"淡但不误读"，永不做弹窗 */
   #import .err { font-size:12px; color:#B0502F; margin-top:var(--g1); }
   #import .acts { display:flex; align-items:baseline; gap:var(--g2); margin-top:var(--g1); }
@@ -165,52 +289,90 @@
     padding:var(--g1) 0; font-size:15px; color:var(--ink); }
   #import .act.dim { color:var(--ink18); pointer-events:none; }
   #import .cancel,#confirm .cancel { display:block; text-align:left; background:none; border:none; cursor:pointer;
-    padding:var(--g1) 0; font-size:12px; color:var(--ink55); margin-top:var(--g2); }
+    padding:var(--g1) 0; font-size:12px; color:var(--ink2); margin-top:var(--g2); }
   /* 萃取中的等待：有事件才有动画；省略号原地呼吸，不转圈不遮罩 */
-  #import .wait { font-size:15px; color:var(--ink55); padding:var(--g2) 0; }
+  #import .wait { font-size:15px; color:var(--ink2); padding:var(--g2) 0; }
   #import .wait::after { content:"…"; display:inline-block; overflow:hidden; vertical-align:bottom;
     width:0; animation:dots 1.2s steps(4) infinite; }
   @keyframes dots { to { width:1.1em; } }
   /* 中间确认态：一段结论文字 + 两个文字动作，预算制——选择权交还用户 */
   #confirm .t { font-size:15px; font-weight:600; line-height:1.5; }
   #confirm .found { font-size:15px; line-height:1.6; margin:var(--g2) 0 var(--g4); }
-  #confirm .sub { font-size:12px; color:var(--ink55); margin-top:var(--g1); font-weight:400; }
+  #confirm .sub { font-size:12px; color:var(--ink2); margin-top:var(--g1); font-weight:400; }
 
   /* ===== 手记 v2：夜间模式（只换变量，结构不动） ===== */
-  .night { --paper:#191816; --ink:#D9D5CC; --ink55:#8F8B83; --ink18:#3A3835;
-    --accent:#C9A961; --desk:#111010; }
+  /* 四个预设纸色：只给具名场景，不给无限色盘（理念 #7）
+     这里不再单独定义 --desk —— 纸色贯通全屏，"桌边"这个概念被取消。 */
+  .sepia { --paper:#F4EBD9; --ink:#3A3226; --ink2:rgba(58,50,38,.78); --ink18:rgba(58,50,38,.18);
+    --accent:#9A6B2F; --line:rgba(58,50,38,.34); --panel:#EDE3CC; --chip:#E2D5B9;
+    --marker:rgba(58,50,38,.11); --markerOn:rgba(58,50,38,.29); }
+  .mist  { --paper:#EBEDEA; --ink:#282C2A; --ink2:rgba(40,44,42,.78); --ink18:rgba(40,44,42,.18);
+    --accent:#3B6E6A; --line:rgba(40,44,42,.34); --panel:#E1E4E0; --chip:#D4D8D3;
+    --marker:rgba(40,44,42,.10); --markerOn:rgba(40,44,42,.27); }
+  .night { --paper:#191816; --ink:#D9D5CC; --ink2:#A5A199; --ink18:#3A3835;
+    --accent:#C9A961; --line:#57534D; --panel:#211F1C; --chip:#302C28;
+    --marker:rgba(217,213,204,.12); --markerOn:rgba(217,213,204,.32); }
   .night .hit { background:rgba(201,169,97,.25); }
+  #device.sans { font-family:"PingFang SC",-apple-system,sans-serif; }
 
-  /* ===== Aa 面板：底部滑出，无边框纯净底 ===== */
-  #aaMask { position:absolute; inset:0; z-index:20; display:none; }
-  #aaMask.on { display:block; }
-  #aaPanel { position:absolute; left:0; right:0; bottom:0; width:100%; z-index:21;
-    background:var(--paper); padding:var(--g3) var(--pad) calc(40px + env(safe-area-inset-bottom,0px));
-    transform:translateY(100%); transition:transform 300ms var(--ease);
-    font-family:-apple-system,"PingFang SC",sans-serif; font-size:13px; color:var(--ink55); }
-  #aaPanel.on { transform:none; }
-  #aaPanel .arow { display:flex; align-items:center; justify-content:space-between; padding:10px 0; }
-  #aaPanel .opts { display:flex; gap:18px; align-items:center; }
-  #aaPanel .opts span { cursor:pointer; touch-action:manipulation; color:var(--ink55); }
-  #aaPanel .opts span.on { color:var(--ink); font-weight:600; }
-  #aaPanel .fb { display:flex; gap:22px; align-items:center; }
-  #aaPanel .fb span { cursor:pointer; touch-action:manipulation; color:var(--ink55); font-size:15px; padding:2px 6px; }
-  #aaPanel .fb .fsn { font-size:12px; color:var(--ink18); min-width:3em; text-align:center; }
-  /* 顶部 Aa 图标：极小、不抢视线 */
-  .top .aa { color:var(--ink55); font-size:12px; letter-spacing:.5px; padding:4px 2px;
-    font-family:Georgia,serif; }
-  /* 顶部计数可点击 → 消化 */
-  .top .count { cursor:pointer; }
-
-  /* ===== † 热区放大：视觉小、命中大 ===== */
-  .dagger { padding:10px 6px; margin:-10px -6px; }
+  /* ===== Aa 浮层（Apple Books 式 Popover）=====
+     非模态 · 锚定按钮 · 只占一角 · 点外即走 · 不锁滚动。
+     无全屏遮罩、无确定/取消：正文始终可滑动，调节实时作用于正文。 */
+  #aaPop { position:absolute; z-index:30; width:224px; display:none;
+    background:var(--paper); color:var(--ink);
+    border:1px solid var(--ink18); border-radius:14px;
+    box-shadow:0 10px 30px rgba(0,0,0,.10), 0 1px 3px rgba(0,0,0,.06);
+    padding:14px 16px 12px; font-family:"PingFang SC",-apple-system,sans-serif;
+    font-size:12px; touch-action:manipulation; animation:aaIn 180ms var(--ease); }
+  #aaPop.on { display:block; }
+  #aaPop [hidden] { display:none !important; }
+  @keyframes aaIn { from { opacity:0; transform:translateY(-6px) scale(.98); } }
+  /* 指向 Aa 按钮的小三角：锚定与空间记忆 */
+  #aaPop::before { content:""; position:absolute; top:-6px; left:var(--arrow,200px);
+    width:10px; height:10px; background:var(--paper);
+    border-left:1px solid var(--ink18); border-top:1px solid var(--ink18);
+    transform:rotate(45deg); }
+  .aa-row { display:flex; align-items:center; gap:12px; padding:9px 0; min-height:38px; }
+  .aa-row + .aa-row { border-top:1px solid var(--ink18); }
+  .aa-cap { color:var(--ink2); min-width:26px; font-size:11px; letter-spacing:.5px; }
+  /* 预设纸色：色块即结果缩略图 */
+  .aa-sw { display:flex; gap:14px; align-items:center; margin-left:auto; }
+  .aa-sw i { width:18px; height:18px; border-radius:50%; background:var(--sw);
+    border:1px solid var(--ink18); display:block; cursor:pointer; position:relative; }
+  .aa-sw i.on::after { content:""; position:absolute; inset:-5px; border-radius:50%;
+    border:1px solid var(--ink2); }
+  /* 字号：小 A / 五档刻度 / 大 A，不用数值输入 */
+  .aa-fs { justify-content:space-between; gap:6px; }
+  .aa-fs .aa-cap { min-width:0; font-family:Georgia,"PingFang SC",serif; color:var(--ink2);
+    cursor:pointer; line-height:1; padding:2px 3px; }
+  .aa-fs .aa-cap.sm { font-size:12px; } .aa-fs .aa-cap.lg { font-size:19px; }
+  .aa-ticks { display:flex; align-items:center; gap:0; flex:1; justify-content:center; }
+  .aa-ticks i { display:block; width:22px; height:24px; cursor:pointer; position:relative; }
+  .aa-ticks i::before { content:""; position:absolute; left:50%; top:50%;
+    transform:translate(-50%,-50%); width:4px; height:4px; border-radius:50%; background:var(--ink18); }
+  .aa-ticks i:nth-child(2)::before { width:5px; height:5px; }
+  .aa-ticks i:nth-child(3)::before { width:6px; height:6px; }
+  .aa-ticks i:nth-child(4)::before { width:7px; height:7px; }
+  .aa-ticks i:nth-child(5)::before { width:8px; height:8px; }
+  .aa-ticks i.on::before { background:var(--ink); }
+  /* 文字开关 / 二级入口 */
+  .aa-txt { display:flex; gap:16px; margin-left:auto; }
+  .aa-txt span { cursor:pointer; color:var(--ink2); }
+  .aa-txt span.on { color:var(--ink); font-weight:600; }
+  .aa-more, .aa-back { margin-left:auto; color:var(--ink2); font-size:12px; font-family:inherit; }
+  .aa-sub .face { display:block; width:100%; text-align:left; padding:10px 0;
+    color:var(--ink2); font-size:14px; font-family:inherit; }
+  .aa-sub .face.on { color:var(--ink); font-weight:600; }
+  .aa-sub .face + .face { border-top:1px solid var(--ink18); }
+  .aa-sub .face.serif { font-family:Georgia,"PingFang SC",serif; }
+  .aa-sub .face.sans { font-family:"PingFang SC",-apple-system,sans-serif; }
 
   /* ===== 右侧竖直进度线：纯视觉 ===== */
   #prog { position:absolute; top:0; right:0; width:2px; bottom:0; z-index:6; pointer-events:none; }
   #prog i { display:block; width:100%; height:0; background:var(--ink18); }
 
-  /* ===== EN 模式：例句再降一档，与释义拉开层次 ===== */
-  .lang-en .ex-l { opacity:.55; }
+  /* ===== EN 模式：层次由字号 / 缩进 / · 前缀承担，不再降墨色 =====
+     原本叠 opacity:.55 后有效对比度仅 1.75:1，例句几乎不可读。 */
 
   /* ===== 行内搜索 ===== */
   #sRow { display:none; padding:6px var(--pad) 0; }
@@ -219,94 +381,334 @@
     outline:none; font-family:inherit; font-size:13px; color:var(--ink); padding:4px 0; }
   .hit { background:rgba(0,0,0,.08); border-radius:2px; }
 
-  /* ===== 全局搜索（文章库顶部） ===== */
-  #gSearch { width:100%; border:none; border-bottom:1px solid var(--ink18); background:none;
-    outline:none; font-family:inherit; font-size:13px; color:var(--ink); padding:6px 0; margin-top:var(--g1); }
-  #gSearch::placeholder { color:var(--ink18); }
-  .g-hit { padding:10px 0; cursor:pointer; font-size:13px; line-height:1.5; }
-  .g-hit b { font-weight:600; color:var(--ink); }
-  .g-hit .from { color:var(--ink55); font-size:12px; }
-
-  /* ===== 划词栏：[ AI解析 ][ 取消 ] 完全替代系统菜单 ===== */
-  #selQ { position:absolute; z-index:50; display:none; background:var(--paper);
-    border:1px solid var(--ink18); border-radius:14px; padding:6px 14px;
-    font-family:inherit; font-size:13px; color:var(--ink); cursor:pointer;
-    touch-action:manipulation; -webkit-tap-highlight-color:transparent;
-    box-shadow:0 2px 10px rgba(0,0,0,.08); }
-  #selCancel { position:absolute; z-index:50; display:none; font-family:inherit;
-    font-size:12px; color:var(--ink55); cursor:pointer; padding:6px 10px; touch-action:manipulation; }
-
   /* ===== 桌面端：书桌模式，阅读区 720px 居中 ===== */
   @media (min-width: 900px) {
-    body { background:var(--desk,#E4E1D9); }
-    #device { width:720px; height:100vh; margin:0 auto; border-radius:0; box-shadow:none; }
+    body { background:var(--desk); }
+    #device { width:720px; height:100vh; margin:0 auto; border-radius:0;
+      box-shadow:0 0 0 1px var(--ink18); }
     .body { max-width:640px; margin:0 auto; }
     #prog { right:calc(50% - 360px); }
+  }
+
+  /* ===== 半屏解析卡片（新版本形态）=====
+     浮层挂在 #device 上：正文 DOM 与 #read.scrollTop 一个像素都不动。
+     因而不需要 withAnchor() 的高度补偿 —— 这是比「就地撑开」更彻底的锚定。 */
+  :root { --mask:rgba(42,39,34,.20); --sheetH:68%; }
+  .night { --mask:rgba(0,0,0,.52); }
+  #sheetMask { position:absolute; inset:0; z-index:20; background:var(--mask);
+    pointer-events:none;   /* 只压暗，不拦正文长按；关闭交给设备层 click */
+    opacity:0; visibility:hidden; transition:opacity 300ms var(--ease), visibility 300ms;
+    -webkit-tap-highlight-color:transparent; }
+  #sheetMask.on { opacity:1; visibility:visible; }
+  #sheet { position:absolute; left:0; right:0; bottom:0; z-index:21;
+    height:var(--sheetH); max-height:calc(100% - 76px);
+    background:var(--paper); color:var(--ink);
+    border-radius:20px 20px 0 0; border-top:1px solid var(--ink18);
+    box-shadow:0 -14px 44px rgba(0,0,0,.10);
+    transform:translateY(101%); visibility:hidden;
+    transition:transform 340ms var(--ease), visibility 340ms;
+    display:flex; flex-direction:column; will-change:transform;
+    --fCharter:Charter,"Bitstream Charter",Georgia,"Times New Roman",serif;
+    --fSF:-apple-system,BlinkMacSystemFont,"SF Pro Text","San Francisco","PingFang SC",sans-serif;
+    --fPF:"PingFang SC",-apple-system,sans-serif;
+    font-family:var(--fSF); }
+  #sheet.on { transform:none; visibility:visible; }
+  #sheet.drag { transition:none; }
+  @media (min-width:900px){ #sheet { width:640px; left:50%; right:auto; margin-left:-320px; } }
+  .sh-grab { flex:none; height:26px; display:flex; align-items:center; justify-content:center;
+    cursor:grab; touch-action:none; }
+  .sh-grab i { display:block; width:36px; height:4px; border-radius:2px; background:var(--ink18); }
+  .sh-head { flex:none; display:flex; align-items:baseline; gap:10px;
+    padding:2px var(--pad) 12px; border-bottom:1px solid var(--line); }
+  .sh-head .lbl { font-size:12px; font-weight:600; letter-spacing:.1em; color:var(--ink); }
+  .sh-head .sub { font-size:11px; color:var(--ink2); }
+  .sh-head .close { margin-left:auto; font-size:12px; color:var(--ink2);
+    cursor:pointer; touch-action:manipulation; }
+  .sh-head .close:hover { color:var(--ink); }
+  .sh-body { flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain; padding:0 var(--pad) calc(28px + env(safe-area-inset-bottom,0px)); }
+  .sh-body::-webkit-scrollbar { display:none; }
+  /* 半屏内部仍是 B 方案：淡底 + 左 3px 墨线 + 标题条 + 编号条目，只换了承载容器 */
+  #sheet .b-card { margin-top:16px; border-radius:10px; }
+  #sheet .b-current { padding:10px 0 10px; }
+  #sheet .b-sec { padding:11px 0 11px; }
+
+  /* ===== 半屏卡片字体（CN / EN 双轴）=====
+     Charter = 英文原句（完整原句 + 关系重放）；
+     San Francisco = 英文单词（半粗）+ 全部 UI 标签；
+     苹方 = CN 的中文释义与中文解释句；EN 版没有中文释义，
+     英文释义 / 英文解释句同样走 SF。释义与解释句比主体小一号。
+     .lang-en 由 Aa 语言轴挂在 #device，切换即时生效。 */
+  #sheet .b-cur-q, #sheet .b-replay-lg { font-family:var(--fCharter); }
+  #sheet .b-lead { font-family:var(--fSF); font-weight:600; }
+  #sheet .b-gloss, #sheet .b-bridge-one {
+    font-family:var(--fPF); font-size:13px; line-height:1.65; }
+  .lang-en #sheet .b-gloss, .lang-en #sheet .b-bridge-one { font-family:var(--fSF); }
+
+  /* ===== 消化页：与阅读页同一套 B 方案卡片语言 =====
+     淡底 + 左 3px 墨线 + 标题条 + 编号条目。
+     方案甲定稿：只收词果；长难句留在正文，不进消化页。 */
+  .dg-card { margin-bottom:var(--g2); }
+  .dg-card .b-current { cursor:pointer; }
+  .dg-card .b-current .b-cur-q { font-size:14px; }
+  .dg-card .b-meta { display:flex; align-items:baseline; gap:var(--g2); }
+  .dg-card .b-meta .retire { margin-left:auto; cursor:pointer; color:var(--ink2);
+    touch-action:manipulation; }
+  .dg-card .b-meta .retire:hover { color:var(--ink); }
+  .dg-card.retired { opacity:.55; }
+  .dg-card.retired .b-lead { text-decoration:line-through; text-decoration-thickness:1px; }
+  .b-bridge-one { font-size:15px; line-height:1.7; color:var(--ink); }
+  /* 卡片内的新内容块：完整原句 / 关系重放 / 逻辑桥，文字零语法术语 */
+  .b-sec { padding:14px 0 12px; border-bottom:1px solid var(--line); }
+  .b-sec .b-cur-lbl { margin-bottom:8px; }
+  .b-replay-lg { font-family:Georgia,"PingFang SC",serif; font-size:15px;
+    line-height:1.75; color:var(--ink); }
+  .b-replay-lg b { font-weight:600; color:var(--ink); }
+  .b-replay-lg .clause { color:var(--ink2); }
+  .b-bridge-cn { font-size:16px; line-height:1.65; color:var(--ink); }
+  .b-bridge-en { font-size:13px; line-height:1.6; color:var(--ink2); margin-top:7px; }
+  .b-legend { font-size:11px; color:var(--ink2); margin-top:9px; }
+  .b-legend i { font-style:normal; font-weight:600; color:var(--ink); }
+  /* ===== 毛玻璃 / 顶栏按钮配色：按纸色分流 =====
+     夜墨用用户指定的 zinc-800 深胶囊；三张浅纸仿照同一形态，
+     换成贴合各自墨色的淡底 + 墨色图标（不引入彩色，仍是墨深轴）。 */
+  :root   { --glass:rgba(250,249,245,.84); --glassTop:rgba(250,249,245,.56);
+    --topGlass:rgba(250,249,245,.72);
+    --topGlassRGB:250,249,245; --topLineRGB:42,39,34; --topGlassA:.82; --topDark:0;
+    --navBg:rgba(42,39,34,.07); --navBgHover:rgba(42,39,34,.15); --navBgActive:rgba(42,39,34,.24);
+    --navFg:var(--ink); --badgeBg:var(--ink); --badgeFg:var(--paper); }
+  .sepia  { --glass:rgba(244,235,217,.84); --glassTop:rgba(244,235,217,.56);
+    --topGlass:rgba(244,235,217,.72);
+    --topGlassRGB:244,235,217; --topLineRGB:58,50,38;
+    --navBg:rgba(58,50,38,.08); --navBgHover:rgba(58,50,38,.17); --navBgActive:rgba(58,50,38,.26); }
+  .mist   { --glass:rgba(235,237,234,.84); --glassTop:rgba(235,237,234,.56);
+    --topGlass:rgba(235,237,234,.72);
+    --topGlassRGB:235,237,234; --topLineRGB:40,44,42;
+    --navBg:rgba(40,44,42,.08); --navBgHover:rgba(40,44,42,.17); --navBgActive:rgba(40,44,42,.26); }
+  .night  { --glass:rgba(25,24,22,.84);   --glassTop:rgba(25,24,22,.56);
+    --topGlass:rgba(25,24,22,.72);
+    --topGlassRGB:14,14,16; --topLineRGB:255,255,255; --topGlassA:.88; --topDark:1;
+    --navBg:#27272A;         /* zinc-800 */
+    --navBgHover:#3F3F46;    /* zinc-700 → hover 变色 */
+    --navBgActive:#52525B;   /* zinc-600 */
+    --navFg:#FAFAFA;         /* zinc-50  */
+    --badgeBg:#FAFAFA; --badgeFg:#27272A; }
+
+  /* 阅读时顶栏隐去，轻触空白处唤回。纯视觉位移，sticky 占位保留，
+     正文 scrollTop 一个像素都不动。 */
+  #read .top { transition:transform 320ms var(--ease), opacity 320ms var(--ease); }
+  #read .top.hide { transform:translateY(-100%); opacity:0; pointer-events:none; }
+
+  /* ===== 滚动渐变玻璃（Apple 式）=====
+     初始 scrollTop=0：背景全透明、零模糊、无下沿细线，纸面直接铺到屏幕顶。
+     往下滚 0→120px：底渐变为半透明磨砂 + 模糊渐强 + 下沿细线渐显，
+     由 updateTopGlass() 按滚动距离连续写内联值；玻璃色按纸色分流：
+     三张浅纸 = 各自浅色磨砂，夜墨 = 近黑玻璃。
+     仅夜墨滚过 0.35 加 .scrolled，标题 / 图标 / 胶囊切浅色，带 160ms 过渡。
+     只作用于 #read .top；消化页顶栏仍保留原有毛玻璃。 */
+  #read .top { background:transparent;
+    -webkit-backdrop-filter:none; backdrop-filter:none;
+    border-bottom-color:transparent; }
+  #read .top .ttl { transition:color 160ms var(--ease); }
+  #read .top .nav-circle { transition:background-color 180ms var(--ease),
+    color 160ms var(--ease), transform 180ms var(--ease); }
+  #read .top .nav-pill, #read .top .pill-btn {
+    transition:background-color 180ms var(--ease), color 160ms var(--ease); }
+  #read .top.scrolled .ttl { color:#F5F5F4; }
+  #read .top.scrolled .nav-circle,
+  #read .top.scrolled .nav-pill { background:rgba(255,255,255,.16); }
+  #read .top.scrolled .nav-circle,
+  #read .top.scrolled .pill-btn { color:#FAFAFA; }
+  #read .top.scrolled .nav-circle:hover,
+  #read .top.scrolled .pill-btn:hover { background:rgba(255,255,255,.30); }
+  #read .top.scrolled .pill-fruit .fc-n { background:#FAFAFA; color:#1C1C1E; }
+
+  /* 底层遮罩：抽屉滑出时把正在读的文章压暗 */
+  #sbMask { position:absolute; inset:0; z-index:30; background:var(--mask);
+    opacity:0; pointer-events:none; transition:opacity 340ms var(--ease);
+    -webkit-tap-highlight-color:transparent; }
+  #sbMask.on { opacity:1; pointer-events:auto; }
+  /* 抽屉本体半透明 + 毛玻璃；顶部 sb-head 再叠一层更实的模糊 */
+  #sidebar { position:absolute; left:0; top:0; bottom:0; z-index:31;
+    width:80%; max-width:308px; display:flex; flex-direction:column;
+    background:var(--glass); color:var(--ink);
+    border-right:1px solid var(--ink18);
+    box-shadow:14px 0 44px rgba(0,0,0,.12);
+    -webkit-backdrop-filter:blur(20px) saturate(1.25);
+    backdrop-filter:blur(20px) saturate(1.25);
+    transform:translateX(-103%); transition:transform 340ms var(--ease);
+    font-family:"PingFang SC",-apple-system,sans-serif;
+    -webkit-tap-highlight-color:transparent; }
+  #sidebar.on { transform:none; }
+  /* 顶部比列表更透、糊得更重：滑出时这一截的毛玻璃最明显 */
+  .sb-head { padding:30px 20px 20px;
+    background:var(--glassTop);
+    -webkit-backdrop-filter:blur(30px) saturate(1.4);
+    backdrop-filter:blur(30px) saturate(1.4); }
+  /* +导入新文章：圆角矩形按钮，内容居中、字色用主题色（四主题各自跟随） */
+  .sb-add { display:flex; align-items:center; justify-content:center; gap:9px; width:100%; text-align:center;
+    font-size:15px; color:var(--accent); font-weight:600;
+    padding:12px 14px; border:none; border-radius:12px; background:var(--chip);
+    -webkit-tap-highlight-color:transparent;
+    transition:filter 180ms var(--ease), transform 180ms var(--ease); }
+  .sb-add:hover { filter:brightness(1.06); }
+  .sb-add:active { transform:scale(.985); }
+  .sb-add .plus { color:var(--accent); font-size:19px; font-weight:400; line-height:1; }
+  .sb-import { display:none; padding:12px 0 2px; }
+  .sb-import.on { display:block; }
+  .sb-import textarea { width:100%; min-height:92px; resize:vertical;
+    border:1px solid var(--line); border-radius:8px; background:transparent;
+    color:var(--ink); font-family:inherit; font-size:13px; line-height:1.6;
+    padding:10px; outline:none; }
+  .sb-import textarea::placeholder { color:var(--ink2); opacity:.7; }
+  .sb-acts { display:flex; gap:16px; justify-content:flex-end; margin-top:8px; font-size:12px; }
+  .sb-acts button { color:var(--ink2); }
+  .sb-acts .go { color:var(--ink); font-weight:600; }
+  .sb-list { flex:1; overflow-y:auto; padding:18px 20px 28px; }
+  /* 大间距替代分割线；当前文章左侧主题色竖线 + 加粗，其余 regular 且墨色稍浅 */
+  .sb-art { position:relative; padding:20px 0; cursor:pointer; }
+  .sb-art.on::before { content:""; position:absolute; left:-16px; top:14px; bottom:14px;
+    width:3px; border-radius:2px; background:var(--accent); }
+  .sb-art-t { font-family:Georgia,"PingFang SC",serif; font-size:15px;
+    line-height:1.45; font-weight:400; color:var(--ink2); }
+  .sb-art.on .sb-art-t { font-weight:700; color:var(--ink); }
+  .sb-art-m { display:flex; align-items:center; gap:12px; margin-top:6px;
+    font-size:11px; color:var(--ink2); }
+  /* 等级标签：无边框，主题适配的浅色圆角背景块 */
+  .sb-lv { border:none; border-radius:6px; padding:3px 9px;
+    background:var(--chip); color:var(--ink2); white-space:nowrap; }
+  .sb-fruit { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; }
+  .sb-fruit svg { width:14px; height:14px; display:block; }
+  .sb-empty { padding:26px 0; font-size:12px; color:var(--ink2); }
+  .sb-foot { padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px)); }
+  .sb-foot .import { display:block; text-align:left; padding:5px 0;
+    font-size:12px; color:var(--ink2); }
+  /* 水平切换：胶囊按钮组；选中态用主题色，并带 hover 反馈 */
+  .sb-lvl { display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    font-size:11px; color:var(--ink2); margin-bottom:14px; }
+  .sb-lvl-cap { font-size:11px; color:var(--ink2); }
+  .sb-lvl-pills { display:inline-flex; align-items:center; gap:6px; }
+  .sb-lvl-pills span[data-l] { cursor:pointer; padding:5px 13px;
+    border-radius:9999px; background:var(--chip); color:var(--ink2);
+    font-size:12px; line-height:1.4;
+    transition:background-color 180ms var(--ease), color 180ms var(--ease),
+      filter 180ms var(--ease), transform 180ms var(--ease); }
+  .sb-lvl-pills span[data-l]:hover { filter:brightness(1.08); transform:translateY(-1px); }
+  .sb-lvl-pills span[data-l].on { background:var(--accent); color:var(--paper); font-weight:600; }
+  .sb-lvl-pills span[data-l].on:hover { filter:brightness(1.14); box-shadow:0 3px 10px rgba(0,0,0,.18); }
+  /* API Key：底部只留一个常显输入框，不要「设置」中间按钮，也不印部署说明 */
+  .sb-key label { display:block; font-size:11px; color:var(--ink2); margin-bottom:4px; }
+  .sb-key .kr { display:flex; align-items:center; gap:10px; }
+  .sb-key input { flex:1; min-width:0; border:none; background:none; outline:none;
+    font-family:inherit; font-size:13px; color:var(--ink); caret-color:var(--accent);
+    border-bottom:1px solid var(--ink18); padding:6px 0; }
+  .sb-key input:focus { border-bottom-color:var(--accent); }
+  .sb-key .save { font-size:12px; color:var(--ink); white-space:nowrap; }
+  .sb-key .saved { font-size:11px; color:var(--ink2); margin-top:5px; }
+
+  /* 冷启动空状态 */
+  #emptyState { min-height:100%; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; padding:0 34px 60px;
+    font-family:"PingFang SC",-apple-system,sans-serif; text-align:center; }
+  #emptyState .mark { width:66px; height:66px; color:var(--ink2); margin-bottom:26px; }
+  #emptyState .mark svg { width:100%; height:100%; display:block; }
+  #emptyState .h { font-family:Georgia,"PingFang SC",serif; font-size:19px;
+    line-height:1.6; color:var(--ink); margin-bottom:26px; }
+  #emptyState textarea { width:100%; min-height:104px; resize:vertical;
+    border:1px solid var(--line); border-radius:10px; background:transparent;
+    color:var(--ink); font-family:inherit; font-size:13px; line-height:1.6;
+    padding:12px; outline:none; text-align:left; }
+  #emptyState textarea::placeholder { color:var(--ink2); opacity:.72; }
+  #emptyState .go { margin-top:12px; width:100%; padding:11px 0;
+    border:1px solid var(--line); border-radius:10px; font-size:13px; color:var(--ink); }
+  #emptyState .go:active { background:var(--chip); }
+  #emptyState .demo { margin-top:18px; font-size:12px; color:var(--ink2); }
+  #emptyState .demo span { cursor:pointer; border-bottom:1px solid var(--line); padding-bottom:2px; }
+  #emptyState .err { margin-top:10px; font-size:12px; color:var(--ink2); }
+  /* 预览设备框固定 844 高；窄窗口下视口不足会裁掉抽屉底部（API 入口）。
+     限高后 footer 自动上移贴底，真机全屏不受影响。 */
+  @media (max-width: 899px) {
+    #device { max-height:calc(100vh - 48px); }
   }
 </style>
 </head>
 <body>
 <div id="device">
 
-  <!-- 文章库（默认首页） -->
+  <!-- 冷启动首屏：空状态。两篇示例不进用户文库，只由「载入示例文章」按需放入。 -->
   <section id="lib" class="screen active">
-    <div class="top">
-      <div class="ttl"><b style="color:var(--ink)">Lexi</b> · 文章库</div>
-      <div class="count" id="libTotal"></div>
-    </div>
-    <div class="lib">
-      <div class="brand">源在这里，果挂在源上</div>
-      <input id="gSearch" type="search" placeholder="⌕ 全局搜索：输入生词，跨文章找果实" autocomplete="off">
-      <div id="gList"></div>
-      <div id="artList"></div>
-      <button class="import" id="importBtn">＋ 导入新文章（粘贴文本）</button>
-      <button class="import" id="exportBtn">⇩ 导出全库（复制 JSON，不耗 API）</button>
-      <button class="import" id="restoreBtn">⇧ 导入全库备份（恢复文章，不耗 API）</button>
-      <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
-      <button class="import" id="apiBtn">[ ⚙ 设置 API Key ]</button>
-      <div id="apiBox" style="display:none">
-        <input id="apiIn" type="password" placeholder="sk-…" autocomplete="off">
-        <div class="acts">
-          <button class="cancel inline" id="apiCancel">取消</button>
-          <button class="act" id="apiSave">保存</button>
-        </div>
-        <div class="tip">部署到 Vercel 后请求走同源代理，Key 可只配在服务端环境变量；未部署时回退直连，Key 存本机 localStorage</div>
-      </div>
-      <div class="lvl" id="lvlRow">我的英语水平：<span data-l="beginner">初级</span> | <span data-l="intermediate">中级</span> | <span data-l="advanced">高级</span></div>
+    <div id="emptyState">
+      <div class="mark"><svg viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="36" cy="36" r="33" opacity=".34"/><path d="M36 24.5c-9 0-15.8 7-15.8 16 0 9.6 7.1 17.2 15.8 17.2s15.8-7.6 15.8-17.2c0-9-6.8-16-15.8-16Z"/><path d="M36 24.5V15"/><path d="M36 19.8c4.4-5.6 10.8-7 15.2-7 .5 5.1-1.4 11.1-7.1 13.8"/></svg></div>
+      <div class="h">导入你的第一篇文章，开始沉浸阅读</div>
+      <textarea id="emptyBody" placeholder="把文章粘贴在这里，空行分段…"></textarea>
+      <button class="go" id="emptyGo">开始阅读</button>
+      <div class="err" id="emptyErr" style="display:none"></div>
+      <div class="demo">或 <span id="emptyDemo">载入示例文章</span></div>
     </div>
   </section>
 
   <!-- 阅读视图 -->
   <section id="read" class="screen">
-    <div class="top">
-      <button class="back" id="backLib">‹</button>
+    <div class="top" id="readTop">
+      <button class="nav-circle" id="tocBtn" title="目录" aria-label="打开目录"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg></button>
       <div class="ttl" id="rTtl"></div>
-      <button class="aa" id="aaBtn" title="显示设置">Aa</button>
-      <button class="aa" id="sBtn" title="搜索">⌕</button>
-      <div class="count" id="count"></div>
+      <div class="nav-pill" id="navPill">
+        <button class="pill-btn" id="aaBtn" title="字号与排版" aria-label="字号与排版"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 16 2.536-7.328a1.02 1.02 1 0 1 1.928 0L22 16"/><path d="M15.697 14h5.606"/><path d="m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16"/><path d="M3.304 13h6.392"/></svg></button>
+        <button class="pill-btn" id="sBtn" title="文中搜索" aria-label="文中搜索"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
+        <button class="pill-btn pill-fruit" id="count" title="进入消化" aria-label="进入消化"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.528V3a1 1 0 0 1 1-1"/><path d="M18.237 21A15 15 0 0 0 22 11a6 6 0 0 0-10-4.472A6 6 0 0 0 2 11a15.1 15.1 0 0 0 3.763 10 3 3 0 0 0 3.648.648 5.5 5.5 0 0 1 5.178 0A3 3 0 0 0 18.237 21"/></svg><span class="fc-n" id="countN">0</span></button>
+      </div>
     </div>
     <div id="sRow"><input id="sIn" type="search" placeholder="在本文中搜索…" autocomplete="off"></div>
     <div class="body" id="article"></div>
     <div class="end"><button class="go" id="goDigest"></button></div>
     <div id="prog"><i></i></div>
   </section>
-  <div id="aaMask"></div>
-  <div id="aaPanel">
-    <div class="arow"><span>释义语言</span>
-      <span class="opts" id="aaLang"><span data-v="en">EN</span><span data-v="cn">CN</span></span></div>
-    <div class="arow"><span>字号</span>
-      <span class="fb"><span id="fMinus">A−</span><span class="fsn" id="fsNow"></span><span id="fPlus">A+</span></span></div>
-    <div class="arow"><span>外观</span>
-      <span class="opts" id="aaTheme"><span data-v="day">日</span><span data-v="night">夜</span></span></div>
+  <!-- Aa 浮层：锚定顶行 Aa 入口的非模态小气泡，两个视图共用，只占右上角 -->
+  <div id="aaPop" role="dialog" aria-label="显示与排版">
+    <div id="aaP1">
+      <div class="aa-row">
+        <span class="aa-cap">纸</span>
+        <div class="aa-sw" id="aaSw">
+          <i data-v="paper" style="--sw:#FAF9F5" title="纸白"></i>
+          <i data-v="sepia" style="--sw:#F4EBD9" title="暖黄"></i>
+          <i data-v="mist"  style="--sw:#EBEDEA" title="浅灰"></i>
+          <i data-v="night" style="--sw:#191816" title="夜墨"></i>
+        </div>
+      </div>
+      <div class="aa-row aa-fs">
+        <span class="aa-cap sm" id="fsMinus" title="小一档">A</span>
+        <div class="aa-ticks" id="aaTicks">
+          <i data-i="0"></i><i data-i="1"></i><i data-i="2"></i><i data-i="3"></i><i data-i="4"></i>
+        </div>
+        <span class="aa-cap lg" id="fsPlus" title="大一档">A</span>
+      </div>
+      <div class="aa-row">
+        <span class="aa-cap">释义</span>
+        <span class="aa-txt" id="aaLang"><span data-v="en">EN</span><span data-v="cn">CN</span></span>
+      </div>
+      <div class="aa-row">
+        <span class="aa-cap">字体</span>
+        <button class="aa-more" id="aaFaceMore">衬线 ›</button>
+      </div>
+    </div>
+    <div id="aaP2" hidden>
+      <div class="aa-row"><button class="aa-back" id="aaFaceBack">‹ 返回</button></div>
+      <div class="aa-sub">
+        <button class="face serif" data-v="serif">Aa 衬线 · 书卷</button>
+        <button class="face sans" data-v="sans">Aa 无衬线 · 清爽</button>
+      </div>
+    </div>
   </div>
 
   <!-- 消化视图 -->
   <section id="digest" class="screen">
     <div class="top">
-      <button class="back" id="backRead">‹</button>
+      <button class="nav-circle" id="backRead" title="返回阅读" aria-label="返回阅读"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
       <div class="ttl" id="dTtl"></div>
-      <button class="langsw" id="langSw2"></button>
-      <div class="count" id="count2"></div>
+      <div class="nav-pill">
+        <button class="pill-btn" id="langSw2" title="字号与排版" aria-label="字号与排版"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 16 2.536-7.328a1.02 1.02 1 0 1 1.928 0L22 16"/><path d="M15.697 14h5.606"/><path d="m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16"/><path d="M3.304 13h6.392"/></svg></button>
+        <button class="pill-btn pill-fruit" id="count2" title="果数" aria-label="果数"><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.528V3a1 1 0 0 1 1-1"/><path d="M18.237 21A15 15 0 0 0 22 11a6 6 0 0 0-10-4.472A6 6 0 0 0 2 11a15.1 15.1 0 0 0 3.763 10 3 3 0 0 0 3.648.648 5.5 5.5 0 0 1 5.178 0A3 3 0 0 0 18.237 21"/></svg><span class="fc-n">0</span></button>
+      </div>
     </div>
     <div class="digest" id="digestBody"></div>
   </section>
@@ -342,8 +744,45 @@
     <button class="act" id="cRaw">什么都不标，先读原版</button>
     <button class="cancel" id="cCancel">退回文章库</button>
   </div>
-  <button id="selQ">[ AI解析 ]</button>
-  <button id="selCancel">[ 取消 ]</button>
+
+  <!-- 目录抽屉：从左侧滑出。遮罩压暗正在读的文章，抽屉与顶部为毛玻璃。 -->
+  <div id="sbMask"></div>
+  <aside id="sidebar" role="dialog" aria-label="文章目录">
+    <div class="sb-head">
+      <button class="sb-add" id="sbAdd"><span class="plus">+</span><span id="sbAddLabel">导入新文章</span></button>
+      <div class="sb-import" id="sbImportBox">
+        <textarea id="sbBody" placeholder="粘贴文章原文，空行分段…"></textarea>
+        <div class="sb-acts">
+          <button id="sbImportCancel">取消</button>
+          <button class="go" id="sbImportGo">开始阅读</button>
+        </div>
+      </div>
+    </div>
+    <div class="sb-list" id="sbList"></div>
+    <div class="sb-foot">
+      <div class="sb-lvl" id="lvlRow"><span class="sb-lvl-cap">我的水平</span><div class="sb-lvl-pills"><span data-l="beginner">初级</span><span data-l="intermediate">中级</span><span data-l="advanced">高级</span></div></div>
+      <div class="sb-key">
+        <label for="apiIn">API Key</label>
+        <div class="kr">
+          <input id="apiIn" type="password" placeholder="sk-…" autocomplete="off">
+          <button class="save" id="apiSave">保存</button>
+        </div>
+        <div class="saved" id="apiSaved" style="display:none">已连接 · 可随时粘贴替换</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 半屏解析卡片：从底部升起；正文 DOM 与 scrollTop 完全不动 -->
+  <div id="sheetMask"></div>
+  <section id="sheet" role="dialog" aria-label="本句解析">
+    <div class="sh-grab" id="shGrab"><i></i></div>
+    <div class="sh-head">
+      <span class="lbl">本句</span>
+      <span class="sub" id="shSub"></span>
+      <span class="close" id="shClose">收起 ▴</span>
+    </div>
+    <div class="sh-body" id="shBody"></div>
+  </section>
 </div>
 
 <script>
@@ -352,7 +791,7 @@ const LS_KEY="lexi_data";
 function defaultArts(){
   return [
   {
-    title:"The Mathematics of Randomness", date:"10 月 25 日",
+    title:"The Mathematics of Randomness", date:"10 月 25 日", cefr:"B2",
     paras:[
       "In 1733, Abraham de Moivre sat in a London coffee house, calculating how winnings from a dice game should be divided. The question seemed narrow, yet the tool he forged that afternoon, the normal curve, now governs how we model everything from exam scores to the noise inside a radio signal.",
       "What makes randomness so difficult is that our intuitions were built on causes. When a gambler sees five red results in a row, she feels that black is due, although each spin is independent of the last. The gambler's fallacy is not stupidity; it is the brain applying a logic of causes to a world that, in this corner, has none.",
@@ -365,16 +804,18 @@ function defaultArts(){
         replay:"The strange gift of large numbers is that chance, [ignored one event at a time], becomes lawful in bulk.",
         skeleton:"The gift becomes lawful.", tag:"S V C · 主系表",
         para:"主干是 The gift becomes lawful（主系表）。[ignored one event at a time] 是过去分词短语作插入语，修饰 chance，不是句子成分的核心。",
+        paraEn:"The trunk is 'The gift becomes lawful' (S V C). 'ignored one event at a time' is a past-participle parenthesis modifying chance — not part of the core.",
         ext:["单数主语 + 分词插入语：插入语可先删掉再读主干","类比: The theory, [once accepted], changed everything."] },
       { anchor:"A statement like",
         replay:"A statement like this coin probably lands heads has a precise meaning: [among all possible outcomes], the heads branch carries a larger share of the total probability mass.",
         skeleton:"A statement has a meaning; the branch carries a share.", tag:"并列双主干 · 冒号展开",
         para:"冒号前是主干 A statement has a precise meaning，其中 this coin probably lands heads 是同位语从句省略 that；冒号后是并列句解释 meaning。",
+        paraEn:"Before the colon: 'A statement has a precise meaning', with an appositive clause dropping that. After the colon, a second clause unpacks what meaning is.",
         ext:["同位语从句省略 that 是科普文体常见压缩","先找冒号：冒号后的内容通常是对前的展开"] }
     ]
   },
   {
-    title:"Curvature: Where Straight Lines End", date:"10 月 24 日",
+    title:"Curvature: Where Straight Lines End", date:"10 月 24 日", cefr:"C1",
     paras:[
       "A straight line is the shortest path only on a flat surface. On a sphere, the shortest path between two cities bends, and pilots call it a great circle. The rule does not change; the space it lives in does.",
       "Gauss proved that curvature is intrinsic: a two-dimensional creature living on a surface could measure it without ever leaving. This idea, later extended by Riemann, became the language in which Einstein wrote gravity as the curvature of spacetime."
@@ -411,8 +852,29 @@ try {
       expanded:a.expanded||{}, fid:a.fid||0 }));
   } else throw 0;
 } catch(e){
+  /* 冷启动＝空文库。两篇示例只在预览中按需载入，不写进用户文库、
+     不参与果数与导出 —— 引导流程不该产生数据。 */
+  ARTS=[];
+}
+/* 预览专用：按需载入两篇示例（正式冷启动不含） */
+function loadDemo(goRead){
   ARTS=defaultArts();
-  ARTS.forEach(a=>{ a.fruits={}; a.retired=new Set(); a.expanded={}; a.fid=0; });
+  ARTS.forEach(a=>{ a.fruits={}; a.retired=new Set(); a.expanded={}; a.fid=0; seedAiFruits(a); });
+  if(ARTS[0]) seedDemoWords(ARTS[0]);
+  saveLexi(); renderLib();
+  if(goRead) openArt(0);
+}
+function showEmpty(){
+  document.getElementById("lib").classList.add("active");
+  document.getElementById("read").classList.remove("active");
+  renderLib();
+}
+/* 纯文本新建一篇无标记文章（预览里的「粘贴即读」） */
+function importPlain(body){
+  let a;
+  try{ a=buildArticle(body,{}); }catch(e){ return null; }
+  ARTS.unshift(a); saveLexi(); renderLib();
+  return a;
 }
 
 const STOP=new Set(("a an the in on at of to for from by with as and or but nor so yet is are was were be been being "
@@ -456,6 +918,8 @@ function recordMastered(w){
     }
   }catch(e){ /* 存储异常静默：记录是增强功能，不影响主流程 */ }
 }
+/* v3.1 契约：去掉 replay 的 ** 与 [ ] 标记后必须逐字等于 quote */
+function stripMarkers(s){ return String(s||"").replace(/\*\*/g,"").replace(/[\[\]]/g,""); }
 function levelRule(){
   if(LEVEL==="beginner") return "用户是英语初级学习者（约 CEFR A2）。words 优先提取高中及以下水平的基础核心词，每个词必须给出 examples；所有解释用最简单的 2000 核心词汇。";
   if(LEVEL==="advanced") return "用户是英语高级学习者（约 CEFR C1）。words 只提取学术、外刊级的地道表达（习语、搭配、低频高价值词块）；sentences 只取结构复杂的长难句；glossEn 用纯英文思维直接解释，中文 gloss 仅作护航保留。";
@@ -513,42 +977,138 @@ async function deepseekChat(prompt){
 const EXTRACT_PROMPT=body=>
 `你是严谨的英语导师。用户水平：${levelRule()}
 对下面的文章做阅读解析，只输出一个 JSON 对象，不要 markdown、不要解释文字：
-{"cefr":"这篇文章整体的 CEFR 难度，取 A2/B1/B2/C1/C2 之一","words":[{"word":"原文中逐字出现的词或多词短语","gloss":"中文词性+释义，20字内","glossEn":"English-English definition, one line, only basic A2/B1 words, never use the word itself or its derivatives","examples":["真实语境例句1","例句2"]}],"sentences":[{"quote":"与原文逐字一致的长难句","replay":"重放句，从句/插入语用[方括号]包住","skeleton":"英文主干","tag":"中文句式标签","para":"中文讲解","paraEn":"English explanation","examples":["例句"]}]}
-要求：words 5~8 个（可以是短语，边界由你划定）；动词短语必须连同介词/副词一起输出（如 dwindle into、account for，不能只输出 dwindle）；sentences 2~3 个真正的长难句，quote 必须是**完整单句**——只含句末标点为止，绝不把前后句或整段粘进来；quote/word 必须与原文逐字一致，找不到的不要输出；每个词的 gloss（中文释义）必填，即使高级模式也不可省略；JSON 必须合法，无尾逗号。
+{"cefr":"这篇文章整体的 CEFR 难度，取 A2/B1/B2/C1/C2 之一","words":[{"word":"原文中逐字出现的词或多词短语","gloss":"本句语境义：一句中文（40字内），说清该词在本文此处具体指什么","glossEn":"The same contextual meaning in one plain English sentence, only basic A2/B1 words, never use the word itself or its derivatives","examples":["真实语境例句1","例句2"]}],"sentences":[{"quote":"完整原句，与原文逐字一致","replay":"同一句，仅添加 **…** 与 […] 两种视觉标记，可嵌套两层","bridge":"一句极度接地气的中文，讲清这句的核心意思与逻辑，不翻译、不讲语法","bridgeEn":"One plain English sentence (≤15 words, basic A2 words) saying what this sentence is really getting at — no translation, no grammar","examples":["同类结构例句"]}]}
+
+【全局铁律：视觉标记可以，文字零术语】
+1. 结构信息只能以视觉标记的形式存在，即 replay 里的双星号与方括号。
+   任何输出字段的文字里，绝对禁止出现语法术语——包括但不限于：
+   主语、谓语、宾语、表语、补语、定语、状语、从句、分词、插入语、同位语、
+   主干、修饰、并列、句式、句法、主系表、引导词、介词短语、SVO / S V C，
+   以及它们的英文对应（subject, object, clause, participle, appositive, modifier…）。
+2. 本 Prompt 规则说明里出现的这些词，只是给你（模型）的操作定义，用来判断
+   双星号与方括号该包住谁；它们一律不得出现在 JSON 的任何值里。
+3. 因此不输出 tag 字段。结构由标记呈现，不需要任何文字标签来复述它。
+4. 适用字段：quote、replay、gloss、glossEn、bridge、bridgeEn、examples、cefr 全部适用。
+   自检：输出前把每个值读一遍，凡看到术语，删掉或改成大白话再输出。
+
+【一、选词：宁缺毋滥，只挑「值得停下来」的词】
+1. 难度定位：以用户水平为基准，每个 word 必须落在「之上一小档」——A2 读者收 A2+/B1，B1~B2 读者收 B2/C1，C1 读者收 C1+/C2。已经在舒适区里、看一眼就能猜出的词不收；远超水平、收了也用不上的生僻专名与术语不收。
+2. 逻辑权重优先：优先挑「抽掉它，这句或这段的论证就断掉」的词——承载转折、因果、限定、比较、否定的动词与名词，作者用来下判断、划边界、换口径的词块，以及贯穿全文反复出现的关键概念。纯描写性、换一个词也不影响意思的修饰词不收。
+3. 两条取交集：难度略高 AND 影响核心逻辑，同时满足才收。若某段只有难词但不承重、或承重的词都很简单，宁可少收，绝不为凑数塞词。按逻辑权重排序，不按出现顺序排序。
+4. 数量 5~8 个，但「不到 5 个」是允许的；宁缺毋滥优先于数量。
+5. 动词短语、介词搭配、固定词块必须连同介词/副词整体输出（dwindle into、account for、be obsessed with），绝不能只输出单个动词；词块边界由你结合句子语境划定，解释也针对整个词块。
+
+【二、语境释义：给的是「这里指什么」，不是「这个词什么意思」】
+1. 每个词与短语，都必须结合它所在的那句话，用一句完整的话说明「在本文此处，它具体指的是什么、作者用它做了什么判断」。禁止照搬词典义、禁止罗列多个义项、禁止只丢一个同义词了事。
+2. 同一个词在不同文章里语境义不同，必须重新判断，不要复用你记忆里的通用释义。
+3. 对照（真实文章里的 lawful）：
+   ✗ 字典义：「合法的；合规律的」——脱离语境，读者仍不知道这句在说什么，甚至会误以为在讲法律。
+   ✗ 同义词：「lawful = legal」——等于没解释。
+   ✓ gloss（中文）：「这里不是说合乎法律，而是说：单次结果毫无规律，可次数一多，整体涨跌反而稳得能算出来。」
+   ✓ glossEn（英文）：「Here it does not mean allowed by law. It means one throw is random, but many throws together follow a rule you can count on.」
+4. gloss 与 glossEn 都是一句话、同一个意思，只是语言不同；gloss 放宽到 40 字内。glossEn 严守英译英铁律：只用最基础词汇、不用原词及其派生词、不循环论证。
+
+【三、长难句筛选：2~3 句，且必须「绕得有价值」】
+1. 只挑 2~3 句，三条同时满足才收：结构上确实复杂（多重从句 / 插入语 / 并列 / 长距离修饰），不是单纯的长；难度与用户水平相称（初级挑「结构绕但词不难」的，高级挑「结构与概念都绕」的）；承载文章的关键论证，抽掉它上下文接不上。
+2. 不收只是长、但不承重的描写句；不收靠专名堆出来的假长句。宁可只给 2 句。
+
+【四、replay 结构化重放：不做减法，只加标记】
+1. replay 必须是 quote 的完整原句，一个词都不能删、不能改写、不能重排、不能只抽出一个「主干句」。解析的目的是呈现各成分如何挂接，而不是把句子缩写。
+2. 双星号 **…** 只包主干成分（主语、谓语、宾语、表语及必要补足语）；方括号 […] 只包修饰成分（从句、分词短语、介词短语、插入语、同位语）。引导词 that / which / when / because / like、并列连词 and / but 归入所引导的修饰段并置于段首；逗号、冒号、分号保持原文位置，属于它所在那一段，不单独搬动。
+3. 主干可被修饰段切成多段；括号内若是从句，从句自己的主干同样用双星号标出，括号可嵌套（最多两层）以呈现层级。主干与修饰不重叠、不遗漏。
+4. 可校验契约：去掉 replay 里的双星号与方括号，必须得到与 quote 逐字一致的字符串（含标点与空格）。做不到说明改动了原文，必须重做。前端会用这条规则校验。
+5. 禁止元语言解说：不输出「主干是…」「修饰语是…」「这句话的意思是…」之类任何中英文讲解；不输出 skeleton、para、paraEn、ext 字段。结构由标记本身呈现。
+6. quote 是原文下划线锚点：必须是完整单句（到句末标点为止，不含前后句、不粘整段），逐字一致、不改时态冠词、不合并空白、能在文章中唯一找到。前端据此在正文里给这句加下划线，绝不能改写或截断。
+7. examples 可选、≤2 条、限同类结构英文例句，不是翻译。
+
+【五、逻辑打通 logic bridge：讲清「这句到底在说什么」】
+1. 目标：用最直白的话把这句的因果、转折、对比或条件说破，让读者读完有「哦，原来是这样」的感觉。回答的是「作者为什么要这么说」「前后两半是怎么接起来的」，不是「这句译成什么」，也不是「这句由哪些成分构成」。
+2. 严禁翻译：不复述原句、不给中文译文、不逐句对应、不把英文词换成中文说法。
+   严禁语法：不出现主谓宾、从句、插入语、表语、修饰、主干、并列等任何术语，也不说「这句话的结构是…」。
+   严禁复述式空话：不写「这句话说明了…的重要性」这类放之四海皆准的套话。
+3. 形态：bridge 一句中文，≤30字，口语、接地气，像跟朋友解释，不像讲义；bridgeEn 一句英文，≤15词，只用 A2 基础词，同样口语。两者是同一层意思的两种说法，各自独立成句。
+4. 对照（原句：The strange gift of large numbers is that chance, ignored one event at a time, becomes lawful in bulk.）：
+   ✗ 翻译：「大数定律的奇异馈赠在于，偶然被逐一忽略时，在整体上变得合乎规律。」
+   ✗ 语法：「主系表结构，that 引导表语从句，分词短语作插入语。」
+   ✗ 空话：「这句话揭示了随机性与规律性之间的辩证关系。」
+   ✓ bridge：「一次一次看全是瞎撞，可攒够多次，居然有准数了。」
+   ✓ bridgeEn：「One throw is random, but a million throws make a pattern.」
+
+要求：words 5~8 个（宁缺毋滥，允许少于 5 个）；quote/word 必须与原文逐字一致，找不到的不要输出；每个词的 gloss（中文语境义）必填，即使高级模式也不可省略；sentences 2~3 句；JSON 必须合法，无尾逗号。
 ${EN_RULES}
 文章：
 ${body}`;
 const WORD_PROMPT=(word,sent)=>
-`你是英语导师。用户水平：${levelRule()}
-用户点击了「${word}」，它出现在句子「${sent}」中。
-第一步（词块边界判断）：结合句子语境，判断「${word}」是否与相邻的词构成了固定短语或动词词组（如 dwindle into、account for、be obsessed with）。动词、名词与介词/副词的固定搭配必须视为一个词块，不能拆成散装单词。
-第二步（提取原文精确字符串）：在 JSON 的 quote 字段里，返回该词块**在原文中逐字出现的连续字符串**（保留原文的时态、语态、冠词形式，例如原文是 "was edited by" 就必须返回 "was edited by"，绝不能改成原型 "be edited by"）。它将被用于原文高亮，必须能在原句中逐字符找到。
-第三步（解释整个词块）：释义、音标、例句都针对整个词块；若不是短语，word/quote 原样返回「${word}」。
-只输出一个 JSON 对象：
-{"word":"词块（原型或词典形）","quote":"原文中逐字出现的字符串（含原文时态）","phonetic":"含重音的音标","gloss":{"cn":"中文释义（本句语境，必填）","en":"English-English definition, only basic A2/B1 words, never reuse the head word or its derivatives"},"examples":["使用该词块的地道例句1","例句2"]}
-${EN_RULES}
-JSON 必须合法，无 markdown、无解释文字。`;
+`用户点的是「${word}」，它在这句里：「${sent}」。只输出 JSON：
+{"word":"词块原型","quote":"原文里逐字出现的连续字符串，含原时态与冠词，不要改回原型","gloss":"一句中文，说清它在这句里具体指什么、不是词典义","glossEn":"One plain English sentence, basic A2 words, never the word itself or its derivatives"}
+三条：动词与介副词组成的固定搭配要当成一个词块整块解释；gloss 必须是这句的语境义，不许只丢同义词；quote 必须能在 sent 里逐字找到。无 markdown、无解释文字。`;
 
-/* 设置入口：Key 存本机，界面只有一行 12px 文字 */
+/* P3 查句（方案丙）：长按未预挑句子时按情况使用，输出为 P1 schema 子集。
+   接入点 openSentence() 的未命中缓存分支；当前卡片仍先读已落果缓存。 */
+const SENT_PROMPT=(sent,prev,next)=>
+`用户没读懂这一句：「${sent}」
+上下文：前一句「${prev||"（无）"}」　后一句「${next||"（无）"}」
+只输出 JSON：
+{"quote":"与待解析句逐字一致的完整原句","replay":"同一句，只添加 **…** 与 […] 两种标记，可嵌套两层，一个词都不删不改","bridge":"一句极度接地气的中文，≤30字，讲清前后是怎么接起来的，不翻译、不讲语法","bridgeEn":"One plain English sentence ≤15 words, basic A2 words, no translation, no grammar","words":[{"word":"本句里最该查的 0~2 个词块","gloss":"一句中文语境义","glossEn":"One plain English sentence, basic A2 words"}]}
+铁律：任何值里都不得出现语法术语（中英文都算），结构只靠标记呈现，不写「主干是…」之类解说；去掉 replay 的标记必须逐字等于 quote；bridge 不翻译、不复述、不说套话。无 markdown、无解释文字。`;
+
+/* ===== 侧栏 UI 双语：跟随 Aa 语言轴（#device.lang-en），切换即时刷新 ===== */
+const SB_I18N={
+  cn:{ add:"导入新文章", paste:"粘贴文章原文，空行分段…", cancel:"取消", go:"开始阅读",
+    levelCap:"我的水平", l1:"初级", l2:"中级", l3:"高级", save:"保存",
+    connected:"已连接 · 可随时粘贴替换", savedPh:"已保存 · 可粘贴替换",
+    noArt:"还没有文章。粘贴一篇开始。", err:"请先粘贴一点文章内容",
+    ungraded:"未分级", aria:"文章目录", fruit:"果",
+    lvA2:"基础", lvB1:"中级", lvB2:"进阶", lvC1:"高阶", lvC2:"精通" },
+  en:{ add:"Import Article", paste:"Paste your article; blank lines split paragraphs…",
+    cancel:"Cancel", go:"Start Reading", levelCap:"My Level",
+    l1:"Beginner", l2:"Intermediate", l3:"Advanced", save:"Save",
+    connected:"Connected · Paste to replace", savedPh:"Saved · Paste to replace",
+    noArt:"No articles yet. Paste one to start.", err:"Paste some article text first",
+    ungraded:"Ungraded", aria:"Article list", fruit:"Fruit",
+    lvA2:"Basic", lvB1:"Intermediate", lvB2:"Upper-intermediate", lvC1:"Advanced", lvC2:"Mastery" }
+};
+/* 语言判定读 DOM class：模块初始化早期 LANG 尚未赋值时也安全，不会 TDZ */
+function sbT(k){
+  const d=document.getElementById("device");
+  const en=!!(d && d.classList.contains("lang-en"));
+  const t=SB_I18N[en?"en":"cn"];
+  return (t&&t[k]) || SB_I18N.cn[k] || k;
+}
+function applySidebarLang(){
+  const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=v; };
+  const ph =(id,v)=>{ const e=document.getElementById(id); if(e) e.placeholder=v; };
+  set("sbAddLabel", sbT("add"));
+  ph ("sbBody",    sbT("paste"));
+  set("sbImportCancel", sbT("cancel"));
+  set("sbImportGo",     sbT("go"));
+  const cap=document.querySelector(".sb-lvl-cap"); if(cap) cap.textContent=sbT("levelCap");
+  const lk={beginner:"l1", intermediate:"l2", advanced:"l3"};
+  document.querySelectorAll(".sb-lvl-pills span[data-l]").forEach(p=>{
+    if(lk[p.dataset.l]) p.textContent=sbT(lk[p.dataset.l]);
+  });
+  set("apiSave",  sbT("save"));
+  set("apiSaved", sbT("connected"));
+  const side=document.getElementById("sidebar"); if(side) side.setAttribute("aria-label", sbT("aria"));
+  renderApiBtn();      /* placeholder / 状态文案跟随语言 */
+  renderSidebar();     /* 空状态、等级标签、果图标 title 跟随语言 */
+}
+/* API Key：抽屉底部一个常显输入框。不再有「设置」中间按钮，也不印部署说明。 */
 function renderApiBtn(){
   const k=getApiKey();
-  document.getElementById("apiBtn").textContent = k ? "已连接 · 点击更换" : "[ ⚙ 设置 API Key ]";
+  const inp=document.getElementById("apiIn"), st=document.getElementById("apiSaved");
+  if(inp && !inp.value) inp.placeholder = k ? sbT("savedPh") : "sk-…";
+  if(st) st.style.display = k ? "block" : "none";
 }
-bindClick("apiBtn",()=>{
-  console.log("[Lexi] 设置入口点击，已有 Key:", !!getApiKey());
-  const box=document.getElementById("apiBox");
-  const on=box.style.display==="none";
-  box.style.display=on?"":"none";
-  if(on){ const inp=document.getElementById("apiIn"); inp.value=""; inp.focus(); }
-});
-bindClick("apiCancel",()=>{ document.getElementById("apiBox").style.display="none"; });
-bindClick("apiSave",()=>{
-  const v=document.getElementById("apiIn").value.trim();
+function saveApiKey(){
+  const inp=document.getElementById("apiIn");
+  const v=inp ? inp.value.trim() : "";
   if(v){ try{ localStorage.setItem("lexi_api_key",v); }catch(e){} }
   renderApiBtn();
-  document.getElementById("apiBox").style.display="none";
   console.log("[Lexi] API Key 已保存:", !!getApiKey());
-});
+}
+bindClick("apiSave",saveApiKey);
+on("apiIn","keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); saveApiKey(); } });
 renderApiBtn();
 
 /* 水平选择器：委托绑定（手机安全，与全站 addEventListener 纪律一致） */
@@ -571,91 +1131,22 @@ function langPara(p){
   if(typeof p==="string") return p;
   return (LANG==="en"&&p.en)? p.en : (p.cn||p.en||"");
 }
-/* 句果的意译：cn 在 data.para，en 在 data.paraEn（JSON 双字段），按语言轴取用 */
+/* v3.1：bridge/bridgeEn 优先（逻辑白话），旧版 para/paraEn 兼容双读 */
 function langParaOf(d){
   if(!d) return "";
-  return (LANG==="en"&&d.paraEn)? d.paraEn : (d.para||"");
+  const cn=d.bridge||d.para||"", en=d.bridgeEn||d.paraEn||"";
+  return (LANG==="en"&&en)? en : (cn||en||"");
 }
 function renderLangSw(){
-  const html=`<span class="${LANG==="en"?"on":""}">EN</span> | <span class="${LANG==="cn"?"on":""}">CN</span>`;
-  ["langSw","langSw2"].forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=html; });
+  /* 顶行的 EN｜CN 文字开关已收进 Aa 面板（#aaLang）。两个视图右上角现在都是
+     静态「Aa」入口（#aaBtn / #langSw2），绝不能被这里覆盖回 EN｜CN；
+     仅为旧版可能存在的 #langSw 节点保留兼容。 */
+  const el=document.getElementById("langSw");
+  if(el) el.innerHTML=`<span class="${LANG==="en"?"on":""}">EN</span> | <span class="${LANG==="cn"?"on":""}">CN</span>`;
 }
-/* ===== 划选查询（短语保险方案）：阅读视图里选中多词文本 → [ 查询 ] 浮钮 =====
-   与点击互补：点击解决"AI 判边界"，划选解决"我自己认定这是个词块"。 */
-const selBtn=document.getElementById("selQ");
-let selText="";
-let pressOnSel=false;
-function hideSelBtn(){
-  selText="";
-  selBtn.style.display="none";
-  document.getElementById("selCancel").style.display="none";
-}
-selBtn.addEventListener("pointerdown",()=>{ pressOnSel=true; });
-/* 点别处 → 收起浮钮。但"选区已建立、浮钮已显示"时用户紧接着点按钮，
-   pointerdown 会先于 click 触发；若此时清空 selText，click 就拿不到词了。
-   所以：按钮显示中不在此清除，交由 click 自己消费。 */
-document.addEventListener("pointerdown",e=>{
-  if(e.target===selBtn){ pressOnSel=true; return; }
-  pressOnSel=false;
-  if(selBtn.style.display!=="none") return;
-  selText="";
-});
-document.getElementById("read").addEventListener("scroll",()=>{
-  if(pressOnSel || !selText) return;
-  const sel=window.getSelection();
-  if(!sel || sel.isCollapsed || sel.rangeCount===0){ hideSelBtn(); return; }
-  placeSelBtn();                                        /* 滚动后跟随选区重新定位 */
-}, { passive:true });
-function placeSelBtn(){
-  const sel=window.getSelection();
-  if(!sel || sel.isCollapsed || sel.rangeCount===0) return;
-  const r=sel.getRangeAt(0).getBoundingClientRect();
-  const dev=document.getElementById("device").getBoundingClientRect();
-  /* 浮钮挂在 #device 内（该容器 overflow:hidden，fixed 会被裁掉），坐标需减去容器偏移 */
-  const cx=r.left+r.width/2-dev.left, cy=r.top-dev.top;
-  selBtn.style.display="block";   /* 注意：空串会回落到 CSS 的 display:none */
-  selBtn.style.left=Math.max(8, Math.min(cx-42, dev.width-100))+"px";
-  selBtn.style.top=Math.max(8, cy-46)+"px";
-  /* [ 取消 ] 挨着 [ AI解析 ] 右侧 */
-  const c=document.getElementById("selCancel");
-  c.style.display="block";
-  c.style.left=(parseFloat(selBtn.style.left)+selBtn.offsetWidth+6)+"px";
-  c.style.top=selBtn.style.top;
-}
-document.addEventListener("selectionchange",()=>{
-  if(pressOnSel) return;                       /* 点按钮本身导致的选区塌陷，忽略 */
-  const sel=window.getSelection();
-  const raw=(sel&&sel.toString()||"").replace(/\s+/g," ").trim();
-  const readOn=document.getElementById("read").classList.contains("active");
-  if(!readOn || !sel || sel.isCollapsed || sel.rangeCount===0 || !raw.includes(" ")){ hideSelBtn(); return; }
-  /* 清理两端标点，保留内部空格/撇号/连字符 */
-  const clean=raw.replace(/^[^A-Za-z0-9'-]+|[^A-Za-z0-9'-]+$/g,"");
-  if(!clean || !clean.includes(" ")){ hideSelBtn(); return; }
-  selText=clean;
-  placeSelBtn();
-});
-selBtn.addEventListener("click",()=>{
-  if(!selText) return;
-  const a=ARTS[cur];
-  const word=selText;  let pi=a.paras.findIndex(p=>p.toLowerCase().includes(word.toLowerCase()));
-  if(pi<0) pi=0;
-  const f=addFruit(a,pi,{kind:"word", word, src:"me", pending:true});
-  console.log("[Lexi] 划选查询:", word, "→ 段", pi+1);
-  hideSelBtn();
-  try{ window.getSelection().removeAllRanges(); }catch(e){}
-  const st=document.getElementById("read").scrollTop;
-  renderArticle();                              /* markAdv 按 \s+ 匹配，整条短语即刻 600 字重 */
-  document.getElementById("read").scrollTop=st;
-  if(a.expanded[pi]) renderFruits(pi);
-  aiResolve(a,pi,f);
-});
-/* 自定义菜单的 [ 取消 ]：只收菜单与选区，不做任何解析 */
-document.getElementById("selCancel").addEventListener("click",()=>{
-  console.log("[Lexi] 划选取消");
-  hideSelBtn();
-  try{ window.getSelection().removeAllRanges(); }catch(e){}
-});
-
+/* 划词选择查询已移除：阅读区不再依赖系统选区，也不再摆 [ AI解析 ] / [ 取消 ] 浮钮。
+   后续若采用「长按查句子」，由 pointerdown + 计时器接管手势；
+   正文整体 user-select:none 从源头让系统选区不产生，而非事后拦截原生菜单。 */
 
 async function aiResolve(a,pi,f){
   const sent=sentenceOf(a,pi,f.word);
@@ -663,8 +1154,10 @@ async function aiResolve(a,pi,f){
     const r=await deepseekChat(WORD_PROMPT(f.word, sent));
     f.pending=false; delete f.error;
     f.phonetic=r.phonetic?String(r.phonetic):"";
-    f.gloss={ cn:r.gloss&&r.gloss.cn?String(r.gloss.cn):undefined,
-              en:r.gloss&&r.gloss.en?String(r.gloss.en):undefined };
+    /* P2 轻版 gloss 为字符串 + glossEn；旧版 gloss 为 {cn,en}，两种都吃 */
+    const gObj=(r.gloss&&typeof r.gloss==="object")?r.gloss:null;
+    f.gloss={ cn:gObj?(gObj.cn?String(gObj.cn):undefined):(typeof r.gloss==="string"&&r.gloss?String(r.gloss):undefined),
+              en:gObj?(gObj.en?String(gObj.en):undefined):(r.glossEn?String(r.glossEn):undefined) };
     f.examples=Array.isArray(r.examples)?r.examples.map(String):[];
     /* 短语语境识别：AI 判定构成长语，且原文确实存在该词块 → 升级词果为短语
        校验防幻觉：短语必须在原文段落里可寻。AI 常返回词块原形（dwindle into），
@@ -692,9 +1185,7 @@ async function aiResolve(a,pi,f){
        markAdv 按 fruits 最长优先重排，把连续两词包进同一个 <span class="w adv">，
        天然实现"两个分开的 DOM 节点一起 600 字重" */
     if(f.word!==oldWord){
-      const st=document.getElementById("read").scrollTop;
-      renderArticle();
-      document.getElementById("read").scrollTop=st;
+      withAnchor(()=>renderArticle());   /* 整段重建也按序号锚定，位置不漂 */
       renderCounts(); saveLexi();
       return;   /* renderArticle 内部已重渲染所有果实区 */
     }
@@ -702,7 +1193,7 @@ async function aiResolve(a,pi,f){
     f.pending=false; f.error=String(e.message||e);
     console.warn("[Lexi] AI 解析失败:", f.word, e.message);
   }
-  if(a.expanded[pi]) renderFruits(pi);
+  if(a.expanded[pi]) withAnchor(()=>renderFruits(pi));
   renderCounts(); saveLexi();
 }
 
@@ -725,53 +1216,47 @@ function splitSentences(s){
 /* ===== 文章库 ===== */
 function pendingN(a){
   let n=0;
-  for(const k in a.fruits) a.fruits[k].forEach(f=>{ if(!a.retired.has(f.id)) n++; });
+  for(const k in a.fruits) a.fruits[k].forEach(f=>{
+    if(f.kind!=="sentence" && !a.retired.has(f.id)) n++; });
   return n;
 }
-function totalCards(a){ let n=0; for(const k in a.fruits) n+=a.fruits[k].length; return n; }
+function totalCards(a){ let n=0; for(const k in a.fruits)
+  n+=a.fruits[k].filter(f=>f.kind!=="sentence").length; return n; }
+/* 侧栏果数：单色线描，跟随纸色墨轴，与顶栏同款 lucide apple */
+function fruitSvg(){
+  /* 与顶栏「果×N」同一个 lucide apple 图标（改过的那个），只是尺寸由 .sb-fruit 收小 */
+  return '<svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+  +'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" '
+  +'title="'+sbT("fruit")+'">'
+  +'<path d="M12 6.528V3a1 1 0 0 1 1-1"/>'
+  +'<path d="M18.237 21A15 15 0 0 0 22 11a6 6 0 0 0-10-4.472A6 6 0 0 0 2 11a15.1 15.1 0 0 0 3.763 10 3 3 0 0 0 3.648.648 5.5 5.5 0 0 1 5.178 0A3 3 0 0 0 18.237 21"/></svg>';
+}
+const LV_MAP={A2:"lvA2",B1:"lvB1",B2:"lvB2",C1:"lvC1",C2:"lvC2"};
+function levelLabel(a){
+  const c=String(a.cefr||"").trim().toUpperCase();
+  if(c && LV_MAP[c]) return c+" · "+sbT(LV_MAP[c]);
+  return c || sbT("ungraded");
+}
 function renderLib(){
-  const box=document.getElementById("artList"); box.innerHTML="";
-  const all=ARTS.reduce((n,a)=>n+Object.values(a.fruits).flat().length,0);
-  const pendAll=ARTS.reduce((n,a)=>n+pendingN(a),0);
-  document.getElementById("libTotal").textContent = all?("待消化 "+pendAll+" · 已消化 "+(all-pendAll)):"";
+  renderSidebar();
+  const empty=document.getElementById("emptyState");
+  if(empty) empty.style.display=ARTS.length?"none":"";
+}
+/* 侧边栏文章列表：标题 + 等级 + 果实图标×N */
+function renderSidebar(){
+  const box=document.getElementById("sbList"); if(!box) return;
+  box.innerHTML="";
+  if(!ARTS.length){ box.innerHTML='<div class="sb-empty">'+sbT("noArt")+'</div>'; return; }
   ARTS.forEach((a,i)=>{
-    const pend=pendingN(a), tot=totalCards(a);
     const el=document.createElement("div");
-    /* 状态优先级：有未消化果 → 标题 600 加粗；有卡但全退休 → 整行淡出；无果 → 平静 */
-    el.className="art"+(pend>0?" pending":(tot>0?" faded":""));
-    el.innerHTML=`<div class="t">${a.title}</div>
-      <div class="m"><span>${a.date}</span><span>${tot===0?"尚无果实"
-        :(pend>0?("待消化 "+pend+(tot>pend?" · 已消化 "+(tot-pend):""))
-                :("已全部消化 · "+tot+" 张"))}</span>${a.cefr?`<span>${a.cefr}</span>`:""}</div>`;
-    el.onclick=()=>openArt(i);
+    el.className="sb-art"+(i===cur?" on":"");
+    el.innerHTML='<div class="sb-art-t">'+esc(a.title)+'</div>'
+      +'<div class="sb-art-m"><span class="sb-lv">'+esc(levelLabel(a))+'</span>'
+      +'<span class="sb-fruit">'+fruitSvg()+' ×'+totalCards(a)+'</span></div>';
+    el.onclick=()=>{ closeSidebar(); openArt(i); };
     box.appendChild(el);
   });
 }
-/* ===== 全局搜索（替代"分类果仓"）：跨文章搜所有标记过的果 ===== */
-bindClick("gSearch",()=>console.log("[Lexi] 全局搜索聚焦"));
-on("gSearch","input",()=>{
-  const q=document.getElementById("gSearch").value.trim().toLowerCase();
-  const out=document.getElementById("gList"); out.innerHTML="";
-  if(!q) return;
-  const rows=[];
-  ARTS.forEach((a,i)=>{
-    Object.values(a.fruits).flat().forEach(f=>{
-      if(f.kind!=="word" || a.retired.has(f.id)) return;
-      if(f.word.toLowerCase().includes(q)) rows.push({word:f.word, title:a.title, i});
-    });
-  });
-  /* 同词多篇去重：按 词+文章 组合去重 */
-  const seen=new Set();
-  rows.filter(r=>{ const k=r.word.toLowerCase()+"@"+r.i; if(seen.has(k)) return false; seen.add(k); return true; })
-    .slice(0,20)
-    .forEach(r=>{
-      const el=document.createElement("div"); el.className="g-hit";
-      el.innerHTML=`<b>${esc(r.word)}</b> <span class="from">— ${esc(r.title)}</span>`;
-      el.onclick=()=>{ document.getElementById("gSearch").value=""; out.innerHTML=""; openArt(r.i); };
-      out.appendChild(el);
-    });
-  if(!out.children.length) out.innerHTML='<div class="g-hit"><span class="from">没有匹配的果实。</span></div>';
-});
 /* ===== 排查日志：手机上连电脑看 console，或临时看 vConsole ===== */
 console.log("[Lexi] 脚本开始解析");
 window.addEventListener("error",e=>console.error("[Lexi] 全局错误:",e.message,"@",e.filename,e.lineno));
@@ -811,7 +1296,8 @@ function closeBox(which){
   if(which==="json") bodyTa.focus();
   if(which==="url") urlIn.focus();
 }
-bindClick("importBtn",openImport);
+/* 「从 AI 解析结果导入」入口按需求移除：抽屉底部只留一个 Key 输入框。
+   数据层 openImport() 保留，暂不接 UI。 */
 
 /* 全库导出：纯本地复制 localStorage，不触任何 API */
 bindClick("exportBtn", () => {
@@ -925,15 +1411,20 @@ function buildArticle(bodyText, obj){
   const sentences = (Array.isArray(obj.sentences)?obj.sentences:[]).map(s=>{
     if(!s) return null;
     const q=String(s.quote||"").trim();
-    if(!q || !String(s.replay||"").trim() || !String(s.skeleton||"").trim()) return null;
+    /* v3.1：只要求 quote + replay（不再强制 skeleton）；旧版 skeleton/tag/para 仍兼容 */
+    if(!q || !String(s.replay||"").trim()) return null;
+    const rp=String(s.replay).trim();
+    const norm=x=>x.replace(/\s+/g," ").trim();
+    if(norm(stripMarkers(rp))!==norm(q)) return null;   /* 标记契约不满足则拒收，防改写原文 */
     const nq=normalizeTxt(q);
     let pi=np.findIndex(p=>p.includes(nq));
     if(pi<0){ const head=nq.split(" ").slice(0,5).join(" "); pi=np.findIndex(p=>p.includes(head)); }
     if(pi<0) return null;
     return { anchor:q.slice(0,40), pi,
-      replay:String(s.replay).trim(), skeleton:String(s.skeleton).trim(),
+      replay:rp, skeleton:String(s.skeleton||"").trim(),
       tag:String(s.tag||"").trim(), para:String(s.para||"").trim(),
       paraEn:String(s.paraEn||"").trim(),
+      bridge:String(s.bridge||"").trim(), bridgeEn:String(s.bridgeEn||"").trim(),
       ext:Array.isArray(s.ext)?s.ext.map(String):[],
       examples:Array.isArray(s.examples)?s.examples.map(String):[] };
   }).filter(Boolean);
@@ -1032,13 +1523,26 @@ function mockArticleFromUrl(){
   return a;
 }
 
-/* ===== 正文渲染 ===== */
-function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;"); }
+/* ===== 正文渲染（两阶段：原文坐标算区间 → 一次性生成 HTML） =====
+   旧实现在「已插入 <span> 的字符串」上反复正则替换，短词会命中前一个短语的
+   data-word 属性，把标签打进属性值里 → HTML 破损、加粗丢失。现改为：
+   ① 在纯原文上算出所有加粗区间（长单元优先、重叠丢弃、按位置排序）
+   ② 按句子边界切段，一次拼出 HTML，绝不在含标签的串上跑第二次正则。
+   顺带修好：AI 给原形/原文屈折形、特殊字符（R&D）、用户词撞短语。 */
+function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+const escRe=x=>String(x).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 function isStop(w){ return STOP.has(w.toLowerCase()); }
-/* 加粗单元：AI 结构词(a.adv) + 已存在的词果/短语果（含多词短语，整体激活）。
-   长单元优先替换，短语内部的单词不会被 wrapWords 再拆散。 */
-/* 手记 #1：AI 返回词块原型（be edited by），原文是屈折/不规则形式（was edited by）。
-   高亮串的选择顺序：fruit.quote（AI 提取的原文精确串）→ 原样匹配 → 规则屈折 → 不规则动词表。 */
+/* 统一加粗：先 esc 整句，再用一次性联合正则插 <b>。避免「先插标签再 esc」
+   把 <b> 印成可见尖括号（消化页旧 bug），也避免多次替换造成 <b> 嵌套。 */
+function hlWords(text, words){
+  const pats=(words||[]).filter(Boolean)
+    .map(w=>escRe(esc(String(w))).replace(/ +/g,"\\s+"))
+    .sort((a,b)=>b.length-a.length);
+  const out=esc(text);
+  if(!pats.length) return out;
+  return out.replace(new RegExp("\\b("+pats.join("|")+")\\b","gi"),"<b>$1</b>");
+}
+/* 手记 #1：AI 返回词块原型（be edited by），原文是屈折/不规则形式（was edited by）。 */
 const IRREG={"be":"(be|am|is|are|was|were|been|being)","have":"(have|has|had|having)",
   "do":"(do|does|did|done)","go":"(go|goes|went|gone|going)","make":"(make|makes|made|making)",
   "take":"(take|takes|took|taken|taking)","get":"(get|gets|got|gotten|getting)",
@@ -1049,43 +1553,80 @@ const IRREG={"be":"(be|am|is|are|was|were|been|being)","have":"(have|has|had|hav
 function wordPat(w){
   const lw=w.toLowerCase();
   if(IRREG[lw]) return IRREG[lw];
-  const stem=lw.replace(/[aeiou]$/i,"");             /* 规则屈折：去尾元音+最多3字母后缀 */
+  const stem=lw.replace(/[aeiou]$/i,"");
   return "("+stem+"[a-z]{0,3})";
 }
-function markAdv(p,a){
-  let s=esc(p);
-  const mine=(a.fruits?Object.values(a.fruits).flat():[]).filter(f=>f.kind==="word")
-    .map(f=>({w:f.word, q:f.quote||"", usr:1}));
-  const units=mine.concat((a.adv||[]).map(w=>({w, q:"", usr:0}))).sort((x,y)=>y.w.length-x.w.length);
-  units.forEach(({w,q,usr})=>{
-    const attr=' data-word="'+w.replace(/"/g,"&quot;")+'"'+(usr?' data-user="1"':'');
-    /* 1) AI 给的原文精确串（含原文时态）最可靠，逐字匹配 */
-    if(q){
-      const re=new RegExp("\\b("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+")+")\\b","i");
-      if(re.test(s)){ s=s.replace(re,'<span class="w adv"'+attr+'>$1</span>'); return; }
-    }
-    /* 2) 词典形逐字匹配 */
-    const re=new RegExp("\\b("+w.replace(/ /g,"\\s+")+")\\b","i");
-    if(re.test(s)){ s=s.replace(re,'<span class="w adv"'+attr+'>$1</span>'); return; }
-    /* 3) 多词块：逐词模糊（含不规则动词表），拼成连续串一次包住 */
-    if(/\s/.test(w)){
+function advRanges(p,a,pi){
+  const mine=((a.fruits&&a.fruits[pi])||[]).filter(f=>f.kind==="word")
+    .map(f=>({w:f.word,q:f.quote||"",usr:1}));
+  const units=mine.concat((a.adv||[]).map(w=>({w,q:"",usr:0}))).sort((x,y)=>y.w.length-x.w.length);
+  const taken=[],ranges=[];
+  const hit=re=>{ const x=re.exec(p); return x?[x.index,x.index+x[0].length]:null; };
+  for(const {w,q,usr} of units){
+    let m=q?hit(new RegExp("\\b("+escRe(q).replace(/ +/g,"\\s+")+")\\b","i")):null;
+    if(!m) m=hit(new RegExp("\\b("+escRe(w).replace(/ +/g,"\\s+")+")\\b","i"));
+    if(!m && /\s/.test(w)){
       const parts=w.split(/\s+/).map(wordPat);
-      const re2=new RegExp("\\b("+parts.join("[\\s,]+")+")\\b","i");
-      s=s.replace(re2,'<span class="w adv"'+attr+'>$1</span>');
+      m=hit(new RegExp("\\b("+parts.join("[\\s,]+")+")\\b","i"));
     }
-  });
-  return s;
+    if(!m) continue;
+    const [ss,ee]=m;
+    if(taken.some(r=>ss<r.e&&ee>r.s)) continue;    /* 长单元优先，重叠丢弃 */
+    taken.push({s:ss,e:ee}); ranges.push({s:ss,e:ee,w,usr});
+  }
+  return ranges.sort((x,y)=>x.s-y.s);
 }
-function wrapWords(html, userWords){
-  return html.split(/(<span[^>]*>.*?<\/span>)/).map(seg=>{
-    if(seg.startsWith("<span")) return seg;
-    return seg.replace(/[A-Za-z][A-Za-z'-]*/g, m=>{
-      if(isStop(m)) return m;
-      if(userWords && userWords.has(m.toLowerCase()))
-        return `<span class="w adv" data-word="${m}" data-user="1">${m}</span>`;
-      return `<span class="w" data-word="${m}">${m}</span>`;
-    });
-  }).join("");
+/* 纯文本片段逐词包 .w；HTML 实体名不会被当成词拆开 */
+function wrapPlain(t){
+  let out="",last=0,m; const re=/[A-Za-z][A-Za-z'-]*/g;
+  while((m=re.exec(t))){
+    out+=esc(t.slice(last,m.index));
+    const w=m[0];
+    out+=isStop(w)?esc(w):'<span class="w" data-word="'+esc(w)+'">'+esc(w)+'</span>';
+    last=m.index+w.length;
+  }
+  return out+esc(t.slice(last));
+}
+/* 句子区间按原文坐标定位，保留句间空白 */
+function sentenceSpans(p){
+  const out=[]; let cur=0;
+  splitSentences(p).forEach((q,si)=>{
+    const at=p.indexOf(q,cur);
+    if(at<0) return;
+    out.push({s:at,e:at+q.length,q,si}); cur=at+q.length;
+  });
+  return out;
+}
+/* 这句有没有 AI 长难句解析：决定要不要给记号笔淡底（可长按的视觉提示） */
+function isKeySent(a,pi,q){
+  const norm=x=>String(x||"").toLowerCase().replace(/\s+/g," ").trim();
+  const keys=[...(a.sentences||[]).map(x=>x.quote||x.anchor||""),
+    ...((a.fruits&&a.fruits[pi])||[]).filter(f=>f.kind==="sentence")
+      .map(f=>(f.data||{}).quote||(f.data||{}).anchor||"")];
+  const nq=norm(q);
+  return keys.some(k=>{ const nk=norm(k); return nk &&
+    (nq.startsWith(nk.slice(0,24)) || nk.includes(nq.slice(0,24))); });
+}
+function renderPara(p,a,pi){
+  const ranges=advRanges(p,a,pi), sents=sentenceSpans(p);
+  let out="",pos=0;
+  for(const st of sents){
+    const key=(isKeySent(a,pi,st.q)||sheetIndexOf(st.q)>=0)?" key":"";
+    /* 句间空白并入本句容器开头，长按落在空格上也能命中 */
+    out+='<span class="sent'+key+'" data-p="'+pi+'" data-si="'+st.si+'">'+esc(p.slice(pos,st.s));
+    let seg=st.s;
+    for(const r of ranges){
+      if(r.e<=st.s || r.s>=st.e) continue;
+      const rs=Math.max(r.s,st.s), re=Math.min(r.e,st.e);
+      out+=wrapPlain(p.slice(seg,rs));
+      out+='<span class="w adv" data-word="'+esc(r.w)+'"'+(r.usr?' data-user="1"':'')+'>'
+        +esc(p.slice(rs,re))+'</span>';
+      seg=re;
+    }
+    out+=wrapPlain(p.slice(seg,st.e))+'</span>';
+    pos=st.e;
+  }
+  return out+esc(p.slice(pos));
 }
 function addFruit(a,pi,f){ (a.fruits[pi] ||= []).push(f); f.id="f"+(++a.fid); return f; }
 /* 词块在文本中是否存在：逐词允许屈折后缀（AI 常给原形，原文常是变形）
@@ -1132,6 +1673,39 @@ function sentenceOf(a,pi,word){
   return hit2 || "";
 }
 
+/* ===== 锚点锁定：任何改变内容高度的操作，都让「当下正在读的那一段」原地不动 =====
+   做法：以「越过 sticky 顶栏的基准线所在段落」为锚，记下它相对滚动容器视口顶的 Y；
+   DOM 变更后再读一次，把两次的差值瞬时补进 scrollTop —— 直接赋值，不用 smooth、
+   不等 rAF、不等动画。按「段落序号」重新取锚，因此 renderArticle() 整段重建后依然成立。
+   浏览器自带的 scroll anchoring 已在 #read 上关闭，避免与这里叠加造成反向跳。 */
+function withAnchor(mutate, sc, sel){
+  sc = sc || document.getElementById("read");
+  sel = sel || "#article .para-block";
+  const rt=()=>sc.getBoundingClientRect().top;
+  const topOf=(el)=>el.getBoundingClientRect().top-rt();   /* 相对容器视口顶 */
+  /* 相对「滚动内容顶部」的布局位置：只取决于布局，不受 scrollTop、也不受浏览器
+     把 scrollTop 夹到 maxScroll 的影响。renderArticle() 清空重建时 scrollTop 可能被
+     瞬间归零，用这个量前后才可比。 */
+  const docY=(el)=>topOf(el)+sc.scrollTop;
+  const line=72;                             /* 「正在读」的基准线（越过 sticky 顶栏） */
+  const items=[...document.querySelectorAll(sel)];
+  /* 锚 = 起点最接近基准线的那一段，也就是用户视线正落着的那段。
+     不能用「第一个底边越过基准线」：含长释义的段会跨越基准线却整体在视口上方，
+     它自身起点不变（于是补偿为 0），真正被推走的却是它下方的段。 */
+  let idx=0, best=Infinity;
+  for(let i=0;i<items.length;i++){
+    const d=Math.abs(topOf(items[i])-line);
+    if(d<best){ best=d; idx=i; }
+  }
+  const y0=items.length ? docY(items[idx]) : null;
+  const st0=sc.scrollTop;
+  mutate();
+  const el1=[...document.querySelectorAll(sel)][idx];   /* 按同一序号重取，DOM 可重建 */
+  if(y0==null || !el1) return;
+  const d=docY(el1)-y0;                      /* 锚段在文档中的净位移 */
+  if(Math.abs(d)>0.5) sc.scrollTop=st0+d;   /* 一步到位，瞬时：零动画、零闪动 */
+}
+
 function renderArticle(){
   const a=ARTS[cur];
   document.getElementById("rTtl").textContent=a.title;
@@ -1141,8 +1715,8 @@ function renderArticle(){
     const el=document.createElement("div"); el.className="para-block";
     const list0 = a.fruits[pi]||[];
     const has = a.sentences.some(s=>p.includes(s.anchor)) || list0.length;
-    const n0 = list0.filter(f=>!a.retired.has(f.id)).length;
-    let html = wrapWords(markAdv(p,a));
+    const n0 = list0.filter(f=>f.kind!=="sentence" && !a.retired.has(f.id)).length;
+    let html = renderPara(p,a,pi);
     if(has) html += '<span class="dagger" data-p="'+pi+'">'+(n0>1?"†"+n0:"†")+'</span>';
     el.innerHTML=`<p>${html}</p><div class="fruit-zone" data-p="${pi}"></div>`;
     box.appendChild(el);
@@ -1150,115 +1724,374 @@ function renderArticle(){
   });
   renderCounts();
 }
-function renderFruits(pi){
+function renderFruits(pi, focusQ){
   const a=ARTS[cur];
   const zone=document.querySelector('.fruit-zone[data-p="'+pi+'"]');
   if(!zone) return;
+  const on=!!a.expanded[pi];
+  /* † 与解析区呼应：展开时墨实加粗，收起即还原（锚定与空间记忆） */
+  const pblk=zone.closest(".para-block");
+  const dag=pblk && pblk.querySelector(".dagger");
+  if(dag) dag.classList.toggle("on",on);
   zone.innerHTML="";
-  if(!a.expanded[pi]){ zone.classList.remove("on"); return; }
+  if(!on){ zone.classList.remove("on"); return; }
   const list=a.fruits[pi]||[];
   zone.classList.add("on");
-  /* 0) 生成态与失败态：AI 解析中占位 / 解析失败点击重试 */
+
+  const card=document.createElement("div"); card.className="b-card";
+  /* 顶部标题条：这块是什么、有几条、怎么收起 —— 一次答完，且常驻（旧版 >3 才有） */
+  const bar=document.createElement("div"); bar.className="b-bar";
+  const nActive=list.filter(f=>!a.retired.has(f.id)).length;
+  bar.innerHTML='<span class="lbl">解析</span><span class="n">'+nActive+'</span>'
+    +'<span class="fold">收起 ▴</span>';
+  bar.querySelector(".fold").onclick=()=>withAnchor(()=>{
+    a.expanded[pi]=false; clearSentOn(); renderFruits(pi);
+  });
+  card.appendChild(bar);
+  /* 长按查句子：卡片顶部常驻这句的完整原句（不做减法），并给一个「拷贝本句」
+     出口 —— 正文 user-select:none 后，复制需求由这里承接。 */
+  if(focusQ){
+    const cp=document.createElement("span"); cp.className="copy-sent";
+    cp.textContent="拷贝本句"; cp.onclick=()=>copySentence(focusQ,cp);
+    bar.insertBefore(cp, bar.querySelector(".fold"));
+    const curEl=document.createElement("div"); curEl.className="b-current";
+    curEl.innerHTML='<div class="b-cur-lbl">本句 · 完整原句</div>'
+      +'<div class="b-cur-q">'+hlWords(focusQ,[])+'</div>';
+    card.appendChild(curEl);
+  }
+  const inFocus=t=>{
+    if(!focusQ) return false;
+    const n=x=>String(x||"").toLowerCase().replace(/\s+/g," ").trim();
+    const nq=n(focusQ), nt=n(t);
+    return !!nt && (nq.startsWith(nt.slice(0,24)) || nt.includes(nq.slice(0,24)));
+  };
+  const focusItem=it=>{
+    if(!it) return;
+    it.classList.add("focus");
+    const m=it.querySelector(".b-more"), b=it.querySelector(".b-foldbody");
+    if(m&&b){ m.classList.add("on"); b.classList.add("on"); }   /* 关系标记直接可见 */
+  };
+
+  let seq=0;
+  /* 一条编号条目 = 主行（墨实 17px）+ 释义（14px）+ 可选折叠区（原句/例句/延伸/元信息）。
+     折叠会改变高度 → 统一走锚点锁定，正在读的那段不跳。 */
+  function addItem(lead, gloss, label, bodyHTML){
+    const it=document.createElement("div"); it.className="b-item";
+    it.innerHTML='<div class="b-num">'+String(++seq).padStart(2,"0")+'</div>'
+      +'<div class="b-main"><div class="b-lead">'+lead+'</div>'
+      +'<div class="b-gloss">'+gloss+'</div></div>';
+    if(label){
+      const main=it.querySelector(".b-main");
+      const more=document.createElement("div"); more.className="b-more";
+      more.textContent=label;
+      const body=document.createElement("div"); body.className="b-foldbody";
+      body.innerHTML=bodyHTML||"";
+      more.onclick=()=>withAnchor(()=>{
+        const isOn=body.classList.toggle("on");
+        more.classList.toggle("on",isOn);
+      });
+      main.appendChild(more); main.appendChild(body);
+    }
+    card.appendChild(it);
+    return it;
+  }
+  const fmtEx=(arr)=>(arr||[]).map(e=>'<div class="b-ex">'+esc(e)+'</div>').join("");
+
+  /* 0) 生成态 / 失败态：仍是条目，不另起一套样式体系 */
   list.filter(f=>f.kind==="word"&&f.pending).forEach(f=>{
-    const d=document.createElement("div"); d.className="fruit me";
-    d.innerHTML=`<div>${esc(f.word)}</div><div class="gen">AI 解析中</div>`;
-    zone.appendChild(d);
+    addItem(esc(f.word),'<span class="gen">AI 解析中</span>',null,null);
   });
   list.filter(f=>f.kind==="word"&&f.error).forEach(f=>{
-    const d=document.createElement("div"); d.className="fruit me";
-    d.innerHTML=`<div>${esc(f.word)}</div><div class="err-link">解析失败（${esc(f.error)}），点击重试</div>`;
-    d.onclick=()=>{ f.pending=true; delete f.error; renderFruits(pi); aiResolve(a,pi,f); };
-    zone.appendChild(d);
+    const it=addItem(esc(f.word),
+      '<span class="err-link">解析失败（'+esc(f.error)+'），点击重试</span>',null,null);
+    it.classList.add("retry");
+    it.onclick=()=>withAnchor(()=>{ f.pending=true; delete f.error; renderFruits(pi); aiResolve(a,pi,f); });
   });
-  /* 1) 句果：意译走语言轴，例句 12px 淡墨缩进 */
+
+  /* 1) 句果：主行=主干，释义=句法分析，其余折进 ▸（原句/例句/延伸/来源一条不删） */
   list.filter(f=>f.kind==="sentence").forEach(f=>{
-    const d=document.createElement("div"); d.className="fruit ai";
-    const exs=(f.data.examples||[]).map(e=>`<div class="ex-l">${esc(e)}</div>`).join("");
-    d.innerHTML=`<div class="quote">${f.data.replay}</div>
-      <div class="skeleton-l">${esc(f.data.skeleton)}${f.data.tag?` <span class="para-l">${esc(f.data.tag)}</span>`:""}</div>
-      <div class="para-l">${esc(langParaOf(f.data))}</div>
-      ${exs}
-      ${f.data.ext.length?`<div class="ext">延伸 ×${f.data.ext.length} ▸</div><div class="ext-list">${f.data.ext.map(e=>"· "+esc(e)).join("<br>")}</div>`:""}
-      <div class="meta">AI · 第 ${pi+1} 段</div>`;
-    const extBtn=d.querySelector(".ext");
-    if(extBtn) extBtn.onclick=()=>d.querySelector(".ext-list").classList.toggle("on");
-    zone.appendChild(d);
+    const d=f.data||{};
+    const lead=esc(d.skeleton||d.bridge||"")+(d.tag?' <span class="tag">'+esc(d.tag)+'</span>':"");
+    const gloss=esc(langParaOf(d));
+    const exs=d.examples||[], ext=d.ext||[];
+    const parts=[];
+    if(d.replay) parts.push("原句");
+    if(exs.length) parts.push("例句 "+exs.length);
+    if(ext.length) parts.push("延伸 "+ext.length);
+    const body=(d.replay?'<div class="b-replay">'+esc(d.replay)+'</div>':"")
+      +fmtEx(exs)+fmtEx(ext)
+      +'<div class="b-meta">AI · 第 '+(pi+1)+' 段</div>';
+    const sIt=addItem(lead,gloss,parts.length?parts.join(" · "):"详情",body);
+    if(inFocus(d.quote||d.anchor||d.replay||"")) focusItem(sIt);
   });
-  /* 2) 已生成的词果按句合并：同一句话里的多个词共享一条引文 */
+
+  /* 2) 词果按句合并：同一句话里的多个词共享一条引文 */
   const bySent={};
   list.filter(f=>f.kind==="word"&&!f.pending).forEach(f=>{
     const q=sentenceOf(a,pi,f.word);
     (bySent[q] ||= []).push(f);
   });
   Object.entries(bySent).forEach(([q,ws])=>{
-    const d=document.createElement("div"); d.className="fruit "+(ws.some(f=>f.src==="me")?"me":"ai");
-    let hl=esc(q);
-    ws.forEach(f=>{ hl=hl.replace(new RegExp("\\b("+f.word.replace(/ /g,"\\s+")+")\\b","i"),"<b>$1</b>"); });
+    const hl=hlWords(q, ws.map(f=>f.word));
     const src=ws.every(f=>f.src==="ai")?"AI":(ws.every(f=>f.src==="me")?"我":"AI+我");
     const gl=ws.filter(f=>langGloss(f.gloss))
-      .map(f=>`<div class="para-l">${esc(f.word)}${f.phonetic?` <span>${esc(f.phonetic)}</span>`:""}：${esc(langGloss(f.gloss))}</div>`).join("");
-    const exs=ws.filter(f=>f.examples&&f.examples.length)
-      .map(f=>f.examples.slice(0,2).map(e=>`<div class="ex-l">${esc(e)}</div>`).join("")).join("");
-    d.innerHTML=`<div class="quote">${hl}</div>
-      <div>${ws.map(f=>esc(f.word)).join(" · ")}<span class="para-l"> — 已记下，待消化</span></div>
-      ${gl}${exs}
-      <div class="meta">${src} · 第 ${pi+1} 段</div>`;
-    zone.appendChild(d);
+      .map(f=>esc(f.word)+(f.phonetic?' '+esc(f.phonetic):"")+'：'+esc(langGloss(f.gloss)))
+      .join('<span class="w-sep">　·　</span>');
+    const exs=[];
+    ws.forEach(f=>{ if(f.examples&&f.examples.length) f.examples.slice(0,2).forEach(e=>exs.push(e)); });
+    const parts=["原句"];
+    if(exs.length) parts.push("例句 "+exs.length);
+    const body='<div class="b-replay">'+hl+'</div>'+fmtEx(exs)
+      +'<div class="b-meta">已记下，待消化 · '+src+' · 第 '+(pi+1)+' 段</div>';
+    const wIt=addItem(ws.map(f=>esc(f.word)).join('<span class="w-sep"> · </span>'),
+      gl||"已记下，待消化",parts.join(" · "),body);
+    if(inFocus(q)) focusItem(wIt);
   });
-  if(list.length>3){
-    const tip=document.createElement("div"); tip.className="more-tip";
-    tip.textContent="收起 ▴"; tip.onclick=()=>{ a.expanded[pi]=false; renderFruits(pi); };
-    zone.appendChild(tip);
-  }
+
+  zone.appendChild(card);
 }
+
 function renderCounts(){
-  const a=ARTS[cur];
+  const a=ARTS[cur]; if(!a) return;
   const n=pendingN(a), tot=totalCards(a);
-  [document.getElementById("count"),document.getElementById("count2")].forEach(el=>{
-    el.textContent="果 ×"+n; el.classList.toggle("zero",n===0);
-  });
+  const el=document.getElementById("count2");
+  if(el){
+    const num=el.querySelector(".fc-n");
+    if(num) num.textContent=n; else el.textContent="果 ×"+n;   /* 兼容旧结构 */
+    el.classList.toggle("zero",n===0);
+  }
+  /* 阅读页顶栏是果实图标 ×N：图标为 SVG，只更新数字，别把图标冲掉 */
+  const fc=document.getElementById("count");
+  if(fc){
+    const num=fc.querySelector(".fc-n"); if(num) num.textContent=n;
+    fc.classList.toggle("zero",n===0);
+  }
   const go=document.getElementById("goDigest");
   go.textContent = n>0 ? "还有 "+n+" 个果没消化 · 进入消化"
-                 : (tot>0 ? "都消化完了 · 沉淀为 "+tot+" 张卡" : "还没有果实。读正文时点下不懂的词。");
+                 : (tot>0 ? "都消化完了 · 沉淀为 "+tot+" 张卡" : "还没有果实。双击不懂的词，标记并查义。");
   go.classList.toggle("done",n===0);
 }
 
-/* ===== 交互：零打断 ===== */
-document.getElementById("article").addEventListener("click",e=>{
+/* ===== 交互：双击加粗，零打断 =====
+   电脑：原生 dblclick —— 鼠标双击选中那个词，随即把它加粗（= 记下一枚生词果）。
+   手机：iOS 主屏幕 Web App 不派发稳定的 dblclick，退回「同一词 + 340ms」双触判定。
+   单击恒静默：不标记、不提示、不查词、不调 API。没有气泡、没有引导、没有中间态。 */
+let lastWordEl=null, lastWordT=0, lastPtr="touch";
+const articleEl=document.getElementById("article");
+/* 捕获阶段记下指针类型：鼠标走 dblclick，触屏走双触判定。
+   两套按指针类型互斥，一次双击只会触发一次，不需要时间防抖去误伤连续双击。 */
+articleEl.addEventListener("pointerdown", e=>{ lastPtr=e.pointerType||"touch"; }, true);
+
+function toggleWord(w){
   const a=ARTS[cur];
-  const w=e.target.closest(".w");
-  if(w){
-    const pi=[...document.querySelectorAll(".para-block")].findIndex(b=>b.contains(w));
-    const word=w.dataset.word;
-    if(w.classList.contains("adv")&&w.dataset.user!=="1") return; /* AI 词是结构信息 */
-    if(w.dataset.user==="1"){
-      w.classList.remove("adv"); delete w.dataset.user;
-      const list=a.fruits[pi]||[];
-      const idx=list.findIndex(f=>f.kind==="word"&&f.word.toLowerCase()===word.toLowerCase());
-      if(idx>-1){ a.retired.delete(list[idx].id); list.splice(idx,1); }
-    } else {
-      w.classList.add("adv"); w.dataset.user="1";
-      /* JSON 预置释义即刻落果；否则真实调用 DeepSeek（占位 → 结果/失败重试） */
-      const g=a.gloss ? a.gloss[word.toLowerCase()] : undefined;
-      const f=addFruit(a,pi,{kind:"word", word, src:"me",
-        gloss:g||undefined, pending:!g});
-      if(f.pending) aiResolve(a,pi,f);
-      w.classList.add("flash"); setTimeout(()=>w.classList.remove("flash"),350);
-    }
-    syncDagger(a,pi);
-    if(a.expanded[pi]) renderFruits(pi);   /* 已展开 → 立即看到新果；未展开 → 不抢视野 */
-    renderCounts(); saveLexi(); return;
+  const sel=window.getSelection();
+  if(sel && !sel.isCollapsed) sel.removeAllRanges();   /* 清掉桌面双击选词的蓝色残留，只留加粗 */
+  lastWordEl=null;
+  const pi=[...document.querySelectorAll(".para-block")].findIndex(b=>b.contains(w));
+  const word=w.dataset.word;
+  if(w.classList.contains("adv")&&w.dataset.user!=="1") return; /* AI 词是结构信息 */
+  if(w.dataset.user==="1"){
+    w.classList.remove("adv"); delete w.dataset.user;
+    const list=a.fruits[pi]||[];
+    const idx=list.findIndex(f=>f.kind==="word"&&f.word.toLowerCase()===word.toLowerCase());
+    if(idx>-1){ a.retired.delete(list[idx].id); list.splice(idx,1); }
+  } else {
+    w.classList.add("adv"); w.dataset.user="1";
+    /* JSON 预置释义即刻落果；否则真实调用 DeepSeek（占位 → 结果/失败重试） */
+    const g=a.gloss ? a.gloss[word.toLowerCase()] : undefined;
+    const f=addFruit(a,pi,{kind:"word", word, src:"me",
+      gloss:g||undefined, pending:!g});
+    if(f.pending) aiResolve(a,pi,f);
   }
+  /* 已展开时果实区高度会变，一并做锚点锁定，刚读的那段不跳 */
+  withAnchor(()=>{ syncDagger(a,pi); if(a.expanded[pi]) renderFruits(pi); });
+  renderCounts(); saveLexi();
+}
+/* 桌面：原生双击。浏览器会顺手选中该词，toggleWord 里清掉选区，视觉只剩加粗。
+   触屏设备偶尔也会派发 dblclick，这里按指针类型挡掉，避免和双触判定重复。 */
+articleEl.addEventListener("dblclick", e=>{
+  if(lastPtr!=="mouse") return;
+  clearTimeout(sheetTapTimer);               /* 双击加粗优先，撤销单击开卡片 */
+  const w=e.target.closest(".w");
+  if(w) toggleWord(w);
+});
+/* 触屏双触 + 段末 † 就地撑开/收回（锚点锁定）。鼠标单击静默，交给 dblclick */
+articleEl.addEventListener("click", e=>{
+  const a=ARTS[cur];
   const dag=e.target.closest(".dagger");
   if(dag){
     const pi=+dag.dataset.p;
-    a.expanded[pi]=!a.expanded[pi]; renderFruits(pi);
-    if(a.expanded[pi]){
-      const blk=document.querySelectorAll(".para-block")[pi];
-      document.getElementById("read").scrollTo({ top:blk.offsetTop-64, behavior:"smooth" });
+    /* 就地撑开 / 收回：不主动滚页，锚点锁定保证刚读的那段原地不动 */
+    withAnchor(()=>{ a.expanded[pi]=!a.expanded[pi]; clearSentOn(); renderFruits(pi); });
+    return;
+  }
+  const w=e.target.closest(".w");
+  const now=Date.now();
+  const dbl=(w && lastWordEl===w && now-lastWordT<340);
+  if(w){ lastWordEl=w; lastWordT=now; }
+
+  /* 单击长难句 → 半屏卡片（桌面 / 触屏同一条路径）。
+     延迟 300ms 只为一件事：让双击 / 双触加粗先说话 —— 第二次点击一到，
+     定时器立即撤销，走去 toggleWord；单击则在 300ms 后安静地开卡片。 */
+  const ks=e.target.closest(".sent.key");
+  clearTimeout(sheetTapTimer);
+  if(ks && !dbl){
+    const st=ks;
+    sheetTapTimer=setTimeout(()=>{ if(Date.now()>suppressClickUntil) openSentence(st); },300);
+  }
+  if(!w) return;
+  if(!dbl) return;                            /* 单击静默：不标记、不查词、不调 API */
+  toggleWord(w);
+});
+
+/* ===== 长按查句子（方案定案） =====
+   命中：e.target.closest(".sent")。句子容器由渲染层显式给出，与内部套了几层
+   span / strong 无关 —— 拿不到 <p> 也能拿到句子。
+   手势：pointerdown 记起点并起 520ms 计时；位移 >10px、抬手 / 取消 / 离开、
+   #read 的 scroll（含惯性滚动）任一发生即清除；到点再用 elementFromPoint
+   二次校验手指仍在原句、且 scrollTop 未变。
+   按下 150ms 先给 .sent.press 自绘「选中」反馈，触发后转 .on；
+   触发后吃掉随后一次 click，避免误触双击加粗；单击 / 双触 / 长按三套互斥。
+   不做 contextmenu 或 touch-callout 的强行屏蔽：iOS 原生菜单属 WebKit 层，
+   JS 拦不住；改由 #article 的 user-select:none 让选区根本不产生。 */
+let lp=null, suppressClickUntil=0;
+const LP_MS=520, LP_SLOP=10, LP_PRESS_MS=150;
+const lpRead=document.getElementById("read");
+function lpCancel(){
+  if(lp){
+    if(lp.timer) clearTimeout(lp.timer);
+    if(lp.pressTimer) clearTimeout(lp.pressTimer);
+    if(lp.sent) lp.sent.classList.remove("press");
+    lp=null;
+  }
+}
+function clearSentOn(){
+  document.querySelectorAll("#article .sent.on, #article .sent.press")
+    .forEach(x=>x.classList.remove("on","press"));
+}
+function copySentence(q,btn){
+  const done=()=>{ const t=btn.textContent; btn.textContent="✓ 已拷贝";
+    setTimeout(()=>{ btn.textContent=t; },1600); };
+  const fallback=()=>{
+    const ta=document.createElement("textarea"); ta.value=q;
+    ta.style.cssText="position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    try{ document.execCommand("copy"); }catch(e){}
+    ta.remove(); done();
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(q).then(done).catch(fallback);
+  else fallback();
+}
+async function openSentence(sent){
+  const a = ARTS[cur];
+  if (!a) return;
+  const pi = +sent.dataset.p;
+  const spans = sentenceSpans(a.paras[pi]);
+  const q = (spans[+sent.dataset.si] || {}).q || sent.textContent.trim();
+
+  // 1. 切换逻辑：同一句再次长按则收起
+  if (sent.classList.contains("on") && sheetEl.classList.contains("on")) {
+    closeSheet();
+    return;
+  }
+
+  clearSentOn();
+  sent.classList.add("on");
+  sheetCurSent = sent;
+
+  // 2. 强制弹出半屏卡片，并显示加载状态
+  const body = document.getElementById("shBody");
+  const mask = document.getElementById("sheetMask");
+  sheetEl.classList.add("on");
+  if (mask) mask.classList.add("on");
+  
+  if (body) {
+    body.innerHTML = '<div class="b-card"><div class="b-gloss"><span class="gen">AI 正在解析这句话</span></div></div>';
+  }
+
+  // 3. 提取上下文（前一句、后一句）
+  let prev = "", next = "";
+  const sents = splitSentences(a.paras[pi]);
+  const realIdx = sents.findIndex(s => s.trim() === q.trim());
+  if (realIdx > -1) {
+    prev = sents[realIdx - 1] || "";
+    next = sents[realIdx + 1] || "";
+  }
+
+  // 4. 发起真实请求
+  try {
+    const res = await deepseekChat(SENT_PROMPT(q, prev, next));
+    
+    // 5. 渲染结果（复用你之前的样式）
+    if (body) {
+      body.innerHTML = `
+        <div class="b-card">
+          <div class="b-current">
+            <div class="b-cur-lbl">本句</div>
+            <div class="b-cur-q">${esc(res.quote || q)}</div>
+          </div>
+          <div class="b-sec">
+            <div class="b-replay-lg">${res.replay || ''}</div>
+            <div class="b-bridge-cn" style="margin-top:12px;">${esc(res.bridge || '')}</div>
+            ${res.bridgeEn ? `<div class="b-bridge-en">${esc(res.bridgeEn)}</div>` : ''}
+          </div>
+          ${(res.words && res.words.length) ? res.words.map(w => `
+            <div class="b-item">
+              <div class="b-main">
+                <div class="b-lead">${esc(w.word)}</div>
+                <div class="b-gloss">${esc(w.gloss || '')}</div>
+                ${w.glossEn ? `<div class="b-gloss" style="font-size:12px;">${esc(w.glossEn)}</div>` : ''}
+              </div>
+            </div>
+          `).join('') : ''}
+        </div>
+      `;
+    }
+  } catch (e) {
+    console.warn("解析失败:", e);
+    if (body) {
+      body.innerHTML = `<div class="b-card"><div class="b-gloss"><span class="err-link">解析失败：${e.message || '网络错误'}</span></div></div>`;
     }
   }
-});
+}
+articleEl.addEventListener("pointerdown",e=>{
+  if(e.button && e.button!==0) return;              /* 只认主键 */
+  const sent=e.target.closest(".sent");
+  if(!sent) return;                                /* † / Aa / 空白不进这条链 */
+  lpCancel();
+  lp={x:e.clientX, y:e.clientY, sent, sc:lpRead.scrollTop, timer:null, pressTimer:null};
+  /* 按下 150ms 就把这句「选中」出来。系统选区被 user-select:none 取消，
+     蓝色选区不会出现，选中态由 App 自绘 —— 手指按下的那一刻就有反馈，
+     不必干等 520ms 才怀疑「按到没」。任意句子（含普通句）都给这个反馈。 */
+  lp.pressTimer=setTimeout(()=>{
+    if(lp && lp.sent===sent && document.contains(sent)) sent.classList.add("press");
+  },LP_PRESS_MS);
+  lp.timer=setTimeout(()=>{
+    const cur=lp; lp=null;
+    if(!cur) return;
+    if(cur.pressTimer) clearTimeout(cur.pressTimer);
+    if(Math.abs(lpRead.scrollTop-cur.sc)>1) return;          /* 期间滚过 → 放弃 */
+    const under=document.elementFromPoint(cur.x,cur.y);
+    if(!under || under.closest(".sent")!==cur.sent) return;  /* 已不在原句 */
+    cur.sent.classList.remove("press");                       /* 由 .on 接手 */
+    suppressClickUntil=Date.now()+800;                       /* 吃掉随后一次 click */
+    openSentence(cur.sent);
+  },LP_MS);
+},{passive:true});
+articleEl.addEventListener("pointermove",e=>{
+  if(!lp) return;
+  if(Math.abs(e.clientX-lp.x)>LP_SLOP || Math.abs(e.clientY-lp.y)>LP_SLOP) lpCancel();
+},{passive:true});
+["pointerup","pointercancel","pointerleave"].forEach(t=>
+  articleEl.addEventListener(t,lpCancel,{passive:true}));
+lpRead.addEventListener("scroll",lpCancel,{passive:true});   /* 惯性滚动最硬的一道闸 */
+articleEl.addEventListener("click",e=>{
+  if(Date.now()<suppressClickUntil){
+    suppressClickUntil=0; e.stopPropagation(); e.preventDefault();
+  }
+},true);                                                   /* 捕获阶段优先拦截 */
+
 function syncDagger(a,pi){
   const block=document.querySelectorAll(".para-block")[pi];
   if(!block) return;
@@ -1270,15 +2103,19 @@ function syncDagger(a,pi){
   const dag=block.querySelector(".dagger");
   if(dag){
     /* † 上的数字 = 该段未消化果数：标记后即使段落折叠，也能看见"这里结了 N 个果" */
-    const n=list.filter(f=>!a.retired.has(f.id)).length;
+    const n=list.filter(f=>f.kind!=="sentence" && !a.retired.has(f.id)).length;
     dag.textContent = n>1 ? "†"+n : "†";
+    dag.classList.toggle("on", !!a.expanded[pi]);   /* 与解析卡片同开同关 */
   }
 }
 
 /* ===== 导航 ===== */
 function openArt(i){
+  openAa(false);                 /* 进阅读页先收起，浮层不跨视图残留 */
+  if(typeof closeSheet==="function") closeSheet();
   cur=i;
   renderArticle();
+  renderSidebar();               /* 侧边栏当前文章高亮同步 */
   document.getElementById("read").classList.add("active");
   document.getElementById("lib").classList.remove("active");
   /* 静默记忆（手记 #10）：恢复上次读到的地方，不打招呼 */
@@ -1286,11 +2123,14 @@ function openArt(i){
     const m=JSON.parse(localStorage.getItem("lexi_scroll")||"{}");
     if(m[ARTS[i].title]) setTimeout(()=>{ document.getElementById("read").scrollTop=m[ARTS[i].title]; },50);
   }catch(e){}
+  wakeTop();                 /* 进入阅读先亮出工具栏，静置后自动隐去 */
 }
 /* 滚动位置静默保存（去抖 500ms） */
 let scrollT=null;
 document.getElementById("read").addEventListener("scroll",()=>{
   updateProg();
+  updateTopGlass();                          /* 背景随滚动连续渐变 */
+  if(Date.now()>topIgnoreUntil) armTop();   /* 滚动中顶栏常驻可见，停 4.2s 才隐去 */
   if(cur<0) return;
   clearTimeout(scrollT);
   scrollT=setTimeout(()=>{
@@ -1309,45 +2149,158 @@ function updateProg(){
   const bar=document.querySelector("#prog i");
   if(bar) bar.style.height=(p*100)+"%";
 }
-bindClick("backLib",()=>{
-  document.getElementById("read").classList.remove("active");
-  document.getElementById("lib").classList.add("active");
-  renderLib();   /* 回库即刷新状态 */
-});
-bindClick("langSw2",switchLang);
-/* ===== Aa 面板（手记 #4）：EN|CN / A− A A+ / 日|夜，底部滑出 ===== */
+/* 顶栏滚动渐变：0→120px 由「全透明」连续过渡到「半透明近黑 + 模糊」。
+   值直接写内联样式，避免 calc(var()) 在旧 WebKit 上的解析差异；
+   scrollTop 回到 0 时自动还原为全透明。 */
+function updateTopGlass(){
+  const rd=document.getElementById("read"), t=document.getElementById("readTop");
+  if(!rd||!t) return;
+  const p=Math.min(1, Math.max(0, rd.scrollTop/120));
+  const cs=getComputedStyle(t);
+  /* 玻璃色按纸色自适应：三张浅纸 = 各自的浅色磨砂玻璃、墨色前景不变；
+     夜墨 = 近黑玻璃 + 浅色前景。切换纸色时读的是当前生效的主题变量。 */
+  const rgbv=(cs.getPropertyValue("--topGlassRGB")||"250,249,245").trim();
+  const linev=(cs.getPropertyValue("--topLineRGB")||"42,39,34").trim();
+  const amax=parseFloat(cs.getPropertyValue("--topGlassA"))||.82;
+  const dark=(cs.getPropertyValue("--topDark")||"0").trim()==="1";
+  t.style.background="rgba("+rgbv+","+(p*amax).toFixed(3)+")";
+  const bf="blur("+(p*22).toFixed(1)+"px) saturate("+(1+p*0.45).toFixed(2)+")";
+  t.style.setProperty("backdrop-filter", bf);
+  t.style.setProperty("-webkit-backdrop-filter", bf);
+  t.style.borderBottomColor="rgba("+linev+","+(p*(dark?.12:.10)).toFixed(3)+")";
+  t.style.setProperty("--topProg", p.toFixed(3));
+  t.classList.toggle("scrolled", dark && p>0.35);
+}
+bindClick("tocBtn",()=>openSidebar(!document.getElementById("sidebar").classList.contains("on")));
+bindClick("langSw2",()=>openAa(!aaOpen));   /* 消化页右上角「Aa」：点它弹完整 Aa 面板 */
+/* ===== Aa 浮层（Apple Books 式 Popover，替代原底部面板）=====
+   内容优先 / 情境内设置 / 渐进披露 / 直接操纵+即时预览 /
+   非模态自动保存 / 锚定与空间记忆 / 阅读舒适度优先。
+   关键：不再有全屏遮罩 —— 正文始终可滚动；调节实时作用于正文；点外即走自动保存。 */
+const FS_STEPS=[18,20,22,24,26];
 let FONT=22;
-try{ const f=parseInt(localStorage.getItem("lexi_font")); if(f>=16&&f<=30) FONT=f; }catch(e){}
-let THEME="day";
-try{ THEME=localStorage.getItem("lexi_theme")==="night"?"night":"day"; }catch(e){}
+try{ const f=parseInt(localStorage.getItem("lexi_font"));
+  if(f) FONT=FS_STEPS.reduce((a,b)=>Math.abs(b-f)<Math.abs(a-f)?b:a, FS_STEPS[0]); }catch(e){}
+let THEME="paper";
+try{ const t=localStorage.getItem("lexi_theme");
+  THEME = (t==="day"||t==="paper") ? "paper" : (["sepia","mist","night"].includes(t)?t:"paper"); }catch(e){}
+let FACE="serif";
+try{ FACE=localStorage.getItem("lexi_face")==="sans"?"sans":"serif"; }catch(e){}
+
 function applyFont(){
   document.getElementById("article").style.setProperty("--fs", FONT+"px");
-  const n=document.getElementById("fsNow"); if(n) n.textContent=FONT+"px";
+  document.querySelectorAll("#aaTicks i").forEach((t,i)=>t.classList.toggle("on", FS_STEPS[i]===FONT));
 }
+const PAPER_HEX={paper:"#FAF9F5",sepia:"#F4EBD9",mist:"#EBEDEA",night:"#191816"};
 function applyTheme(){
-  document.getElementById("device").classList.toggle("night", THEME==="night");
-  document.querySelectorAll("#aaTheme span").forEach(s=>s.classList.toggle("on", s.dataset.v===THEME));
+  /* 主题同时挂到根元素：body 的 --desk 才能解析到当前纸色 */
+  const root=document.documentElement, d=document.getElementById("device");
+  ["sepia","mist","night"].forEach(c=>{
+    root.classList.toggle(c, THEME===c);
+    d.classList.toggle(c, THEME===c);
+  });
+  /* 真机状态栏 / Safari 工具栏 / 下拉回弹露出的底色，一并换成当前纸色 */
+  let meta=document.querySelector('meta[name="theme-color"]');
+  if(!meta){ meta=document.createElement("meta"); meta.name="theme-color"; document.head.appendChild(meta); }
+  meta.setAttribute("content", PAPER_HEX[THEME]||"#FAF9F5");
+  deviceBgSync();
+  document.querySelectorAll("#aaSw i").forEach(x=>x.classList.toggle("on", x.dataset.v===THEME));
+}
+/* iOS standalone 下 html 背景偶有缓存，显式同步一次，避免回弹闪白 */
+function deviceBgSync(){
+  const c=getComputedStyle(document.documentElement).getPropertyValue("--desk").trim()
+       || getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+  if(c){ document.documentElement.style.backgroundColor=c; document.body.style.backgroundColor=c; }
+}
+function applyFace(){
+  document.getElementById("device").classList.toggle("sans", FACE==="sans");
+  const m=document.getElementById("aaFaceMore");
+  if(m) m.textContent=(FACE==="sans"?"无衬线":"衬线")+" ›";
+  document.querySelectorAll("#aaP2 .face").forEach(b=>b.classList.toggle("on", b.dataset.v===FACE));
 }
 function renderAaLang(){
-  document.querySelectorAll("#aaLang span").forEach(s=>s.classList.toggle("on", s.dataset.v===LANG));
+  document.querySelectorAll("#aaLang span").forEach(x=>x.classList.toggle("on", x.dataset.v===LANG));
 }
+/* 锚定：浮层对齐 Aa 按钮下方，小三角指向按钮中心 */
+function placeAa(){
+  const dev=document.getElementById("device").getBoundingClientRect();
+  /* 同一个 Aa 面板服务两个视图：锚定到"当前视图右上角的 Aa 入口"，小三角随之指向它 */
+  const inDigest=document.getElementById("digest").classList.contains("active");
+  const anchor=document.getElementById(inDigest?"langSw2":"aaBtn");
+  const btn=anchor.getBoundingClientRect();
+  const pop=document.getElementById("aaPop");
+  const w=pop.offsetWidth||224;
+  const left=Math.max(10, dev.width-w-12);   /* 贴右：把正文每行开头让出来 */
+  pop.style.left=left+"px";
+  pop.style.top=(btn.bottom-dev.top+10)+"px";
+  pop.style.setProperty("--arrow", Math.max(12, Math.min(w-22, btn.left+btn.width/2-dev.left-left-5))+"px");
+}
+let aaOpen=false;
 function openAa(on){
-  document.getElementById("aaMask").classList.toggle("on", on);
-  document.getElementById("aaPanel").classList.toggle("on", on);
-  if(on){ renderAaLang(); applyTheme(); applyFont(); }
+  aaOpen=on;
+  const pop=document.getElementById("aaPop");
+  pop.classList.toggle("on",on);
+  const inDigest=document.getElementById("digest").classList.contains("active");
+  document.getElementById("aaBtn").classList.toggle("on", on && !inDigest);
+  document.getElementById("langSw2").classList.toggle("on", on && inDigest);
+  if(on){
+    /* 同一时刻只存在一个浮层 */
+    document.getElementById("sRow").classList.remove("on");
+    document.getElementById("aaP1").hidden=false;
+    document.getElementById("aaP2").hidden=true;
+    placeAa(); renderAaLang(); applyTheme(); applyFont(); applyFace();
+  }
 }
-bindClick("aaBtn",()=>openAa(!document.getElementById("aaPanel").classList.contains("on")));
-bindClick("aaMask",()=>openAa(false));
-document.querySelectorAll("#aaLang span").forEach(s=>s.addEventListener("click",()=>{
-  if(LANG!==s.dataset.v) switchLang();
-}));
-document.querySelectorAll("#aaTheme span").forEach(s=>s.addEventListener("click",()=>{
-  THEME=s.dataset.v;
+bindClick("aaBtn",()=>openAa(!aaOpen));
+/* 点外即走：捕获阶段被动监听，绝不 preventDefault → 正文滚动与点击完全不受影响 */
+function aaOutside(e){
+  if(!aaOpen) return;
+  if(document.getElementById("aaPop").contains(e.target)) return;
+  if(document.getElementById("aaBtn").contains(e.target)) return;
+  if(document.getElementById("langSw2").contains(e.target)) return;
+  openAa(false);
+}
+document.addEventListener("pointerdown", aaOutside, true);
+document.addEventListener("touchstart", aaOutside, true);
+window.addEventListener("resize",()=>{ if(aaOpen) placeAa(); });
+/* 预设纸色：点即换，即时预览，自动保存 */
+document.querySelectorAll("#aaSw i").forEach(x=>x.addEventListener("click",()=>{
+  THEME=x.dataset.v;
   try{ localStorage.setItem("lexi_theme",THEME); }catch(e){}
   applyTheme();
 }));
-bindClick("fMinus",()=>{ FONT=Math.max(16,FONT-2); try{localStorage.setItem("lexi_font",FONT);}catch(e){} applyFont(); });
-bindClick("fPlus",()=>{ FONT=Math.min(30,FONT+2); try{localStorage.setItem("lexi_font",FONT);}catch(e){} applyFont(); });
+/* 字号：刻度直选 + 两端小 A / 大 A 步进 */
+function setFont(v){
+  FONT=Math.max(FS_STEPS[0],Math.min(FS_STEPS[4],v));
+  try{ localStorage.setItem("lexi_font",FONT); }catch(e){}
+  applyFont();
+}
+document.querySelectorAll("#aaTicks i").forEach(t=>t.addEventListener("click",()=>setFont(FS_STEPS[+t.dataset.i])));
+bindClick("fsMinus",()=>setFont(FS_STEPS[Math.max(0,FS_STEPS.indexOf(FONT)-1)]));
+bindClick("fsPlus", ()=>setFont(FS_STEPS[Math.min(4,FS_STEPS.indexOf(FONT)+1)]));
+/* 渐进披露：字体清单进二级 */
+bindClick("aaFaceMore",()=>{
+  document.getElementById("aaP1").hidden=true;
+  document.getElementById("aaP2").hidden=false;
+  placeAa();
+});
+bindClick("aaFaceBack",()=>{
+  document.getElementById("aaP2").hidden=true;
+  document.getElementById("aaP1").hidden=false;
+  placeAa();
+});
+document.querySelectorAll("#aaP2 .face").forEach(b=>b.addEventListener("click",()=>{
+  FACE=b.dataset.v;
+  try{ localStorage.setItem("lexi_face",FACE); }catch(e){}
+  applyFace();
+}));
+document.querySelectorAll("#aaLang span").forEach(x=>x.addEventListener("click",()=>{
+  if(LANG!==x.dataset.v){
+    const inDigest=document.getElementById("digest").classList.contains("active");
+    switchLang();                 /* 即时换语：汇总页卡片随 switchLang→renderDigest 立即重渲染 */
+    if(inDigest) openAa(false);   /* 汇总页：在面板里选完语言就收起，回到内容 */
+  }
+}));
 function switchLang(){
   LANG = LANG==="cn" ? "en" : "cn";
   try { localStorage.setItem("lexi_lang", LANG); } catch(e){}
@@ -1355,22 +2308,28 @@ function switchLang(){
   /* EN 模式挂 class：例句透明度再降一档（手记 #7） */
   document.getElementById("device").classList.toggle("lang-en", LANG==="en");
   renderAaLang();
+  applySidebarLang();                /* 侧栏 UI 文案即时跟随语言轴 */
   console.log("[Lexi] 语言轴切换 →", LANG);
-  renderArticle();   /* 果实区重渲染即换语，不打断阅读位置 */
+  withAnchor(()=>renderArticle());   /* 果实区换语重渲染，锚点锁定不打断阅读位置 */
+  refreshSheet();                    /* 半屏卡片若开着，即时跟着换语，不留旧语言 */
   if(document.getElementById("digest").classList.contains("active")) renderDigest();
 }
 bindClick("goDigest",()=>{
+  openAa(false);
   renderDigest();
   document.getElementById("digest").classList.add("active");
   document.getElementById("read").classList.remove("active");
 });
 bindClick("backRead",()=>{
+  openAa(false);
   document.getElementById("digest").classList.remove("active");
   document.getElementById("read").classList.add("active");
   renderCounts();
+  wakeTop();
 });
 /* 手记 #9：点顶部"果 ×N"直接进消化，废除必须滑到底部 */
-document.getElementById("count").addEventListener("click",()=>{
+bindClick("count",()=>{
+  openAa(false);
   console.log("[Lexi] 顶部计数 → 消化");
   renderDigest();
   document.getElementById("digest").classList.add("active");
@@ -1378,10 +2337,11 @@ document.getElementById("count").addEventListener("click",()=>{
 });
 /* 手记 #11：行内搜索。回车/输入即高亮全部命中并跳第一处；清空恢复 */
 bindClick("sBtn",()=>{
+  openAa(false);
   const row=document.getElementById("sRow");
   const on=row.classList.toggle("on");
   if(on) document.getElementById("sIn").focus();
-  else { document.getElementById("sIn").value=""; renderArticle(); }
+  else { document.getElementById("sIn").value=""; withAnchor(()=>renderArticle()); }
 });
 let searchT=null;
 on("sIn","input",()=>{
@@ -1413,53 +2373,77 @@ on("sIn","input",()=>{
   },250);
 });
 
-/* ===== 消化视图 ===== */
-function renderDigest(){
+/* ===== 消化视图：B 方案卡片 =====
+   词果按「原句」合并成一张卡（同一句里的词共享引文），语言由 Aa 面板的
+   LANG 决定，卡片里不再有「展开英文释义」这类手动切换。
+   方案甲定稿：长难句是读的过程、不是要带走的果，只留在正文，不进消化页。 */
+function digestT(en){
+  return en ? {
+    empty:"No fruits yet. Go back to the text and mark a word.",
+    group:"Words", full:"Full sentence", back:"Back to text",
+    retire:"Got it", undo:"Undo", srcMe:"me", srcAi:"AI",
+    pending:"Looking it up…", para:"para ", paraTail:""
+  } : {
+    empty:"还没有果实。回到正文，把不懂的地方记下来。",
+    group:"生词", full:"完整原句", back:"回正文",
+    retire:"懂了", undo:"撤销", srcMe:"我", srcAi:"AI",
+    pending:"AI 解析中…", para:"第 ", paraTail:" 段"
+  };
+}
+function digestGoBack(pi){
+  openAa(false);
   const a=ARTS[cur];
-  document.getElementById("dTtl").textContent="消化 · "+a.title;
+  document.getElementById("digest").classList.remove("active");
+  document.getElementById("read").classList.add("active");
+  a.expanded[pi]=true; renderFruits(pi);
+  const blk=document.querySelectorAll(".para-block")[pi];
+  if(blk) document.getElementById("read").scrollTo({ top:blk.offsetTop-64, behavior:"smooth" });
+}
+function renderDigest(){
+  const a=ARTS[cur], en=LANG==="en", T=digestT(en);
+  document.getElementById("dTtl").textContent=(en?"Digest · ":"消化 · ")+a.title;
   const box=document.getElementById("digestBody"); box.innerHTML="";
-  const rows=[];
-  for(const k in a.fruits) a.fruits[k].forEach(f=>rows.push({key:f.id, pi:+k, f}));
-  if(!rows.length){ box.innerHTML='<div class="hint">还没有果实。回到正文，把不懂的地方记下来。</div>'; renderCounts(); return; }
-  box.innerHTML='<div class="hint">原句是源，卡片是果。点卡片顶部的原句可回正文定位。</div>';
-  rows.forEach(({key,pi,f})=>{
-    const d=document.createElement("div");
-    d.className="card"+(a.retired.has(key)?" retired":"");
-    if(f.kind==="sentence"){
-      const replay=f.data.replay.replace(/\[([^\]]+)\]/g,'<span class="clause">[$1]</span>');
-      d.innerHTML=`<div class="quote" data-p="${pi}">${esc(a.paras[pi].slice(0,60))}…（第 ${pi+1} 段）</div>
-        <div class="replay">${replay}</div>
-        <div class="skeleton"><span class="lbl">骨架</span>${esc(f.data.skeleton)}${f.data.tag?`<span class="tag">${esc(f.data.tag)}</span>`:""}</div>
-        <div class="para">${esc(langParaOf(f.data))}</div>
-        ${(f.data.examples||[]).map(e=>`<div class="ex-l">${esc(e)}</div>`).join("")}
-        <div class="meta"><span>AI</span><button class="retire">懂了</button></div>`;
-    } else {
-      const q=sentenceOf(a,pi,f.word).replace(new RegExp("\\b("+f.word.replace(/ /g,"\\s+")+")\\b","i"),"<b>$1</b>");
-      const gl=f.pending?"AI 解析中…":(f.error?("解析失败（"+f.error+"）"):(langGloss(f.gloss)||"还没消化。回到正文读一遍这句，或让 AI 补释义与延伸。"));
-      const exs=f.pending?"":(f.examples||[]).slice(0,2).map(e=>`<div class="ex-l">${esc(e)}</div>`).join("");
-      d.innerHTML=`<div class="quote" data-p="${pi}">${esc(q)}</div>
-        <div class="replay">${esc(f.word)}${/\s/.test(f.word)?' <span class="para-l">短语</span>':""}${f.phonetic?` <span class="para-l">${esc(f.phonetic)}</span>`:""}</div>
-        <div class="para">${esc(gl)}</div>
-        ${exs}
-        <div class="meta"><span class="${f.src==="me"?"src-me":""}">${f.src==="me"?"我":"AI"}</span><button class="retire">懂了</button></div>`;
-    }
-    d.querySelector(".retire").onclick=()=>{
-      const retiring=!a.retired.has(key);
-      a.retired.has(key)?a.retired.delete(key):a.retired.add(key);
-      /* 自适应雏形：退休即视为掌握，记入全库掌握名单（暂不参与请求，供后续动态调难度） */
-      if(retiring && f.kind==="word" && f.word) recordMastered(f.word);
+
+  /* 词果：按 (段落, 原句) 分组成一张 B 方案卡片 */
+  const groups={};
+  for(const k in a.fruits) (a.fruits[k]||[]).forEach(f=>{
+    if(f.kind!=="word") return;
+    const pi=+k, q=sentenceOf(a,pi,f.word), key=pi+"\u0000"+q;
+    (groups[key] ||= {pi,q,items:[]}).items.push(f);
+  });
+  const gs=Object.values(groups);
+  if(!gs.length) box.insertAdjacentHTML("beforeend",'<div class="hint">'+T.empty+'</div>');
+  gs.forEach(g=>{
+    const d=document.createElement("div"); d.className="dg-card";
+    const allRetired=g.items.every(f=>a.retired.has(f.id));
+    if(allRetired) d.classList.add("retired");
+    const hl=hlWords(g.q, g.items.map(f=>f.word));
+    const src=g.items.every(f=>f.src==="ai")?T.srcAi
+      :(g.items.every(f=>f.src==="me")?T.srcMe:T.srcAi+"+"+T.srcMe);
+    let html='<div class="b-card"><div class="b-bar"><span class="lbl">'+T.group+'</span>'
+      +'<span class="n">'+g.items.length+'</span>'
+      +'<span class="fold" data-act="back">'+T.back+'</span></div>'
+      +'<div class="b-current" data-act="back"><div class="b-cur-lbl">'+T.full+'</div>'
+      +'<div class="b-cur-q">'+hl+'</div></div>';
+    g.items.forEach((f,i)=>{
+      const gl=f.pending?T.pending:(f.error?("× "+f.error):(langGloss(f.gloss)||""));
+      html+='<div class="b-item"><div class="b-num">'+String(i+1).padStart(2,"0")+'</div>'
+        +'<div class="b-main"><div class="b-lead">'+esc(f.word)+'</div>'
+        +'<div class="b-gloss">'+esc(gl)+'</div></div></div>';
+    });
+    html+='<div class="b-meta"><span>'+src+' · '+T.para+(g.pi+1)+T.paraTail+'</span>'
+      +'<span class="retire" data-act="retire">'+(allRetired?T.undo:T.retire)+'</span></div></div>';
+    d.innerHTML=html;
+    d.querySelectorAll('[data-act="back"]').forEach(el=>el.onclick=()=>digestGoBack(g.pi));
+    d.querySelector('[data-act="retire"]').onclick=()=>{
+      const retiring=!g.items.every(f=>a.retired.has(f.id));
+      g.items.forEach(f=>{ retiring?a.retired.add(f.id):a.retired.delete(f.id); });
+      if(retiring) g.items.forEach(f=>recordMastered(f.word));
       saveLexi(); renderDigest(); renderCounts();
-    };
-    d.querySelector(".quote").onclick=()=>{
-      /* 双向锚定：回正文并展开该段果实 */
-      document.getElementById("digest").classList.remove("active");
-      document.getElementById("read").classList.add("active");
-      a.expanded[pi]=true; renderFruits(pi);
-      const blk=document.querySelectorAll(".para-block")[pi];
-      document.getElementById("read").scrollTo({ top:blk.offsetTop-64, behavior:"smooth" });
     };
     box.appendChild(d);
   });
+
   renderCounts();
 }
 
@@ -1477,9 +2461,341 @@ renderLangSw();
 applyFont(); applyTheme();
 document.getElementById("device").classList.toggle("lang-en", LANG==="en");
 renderAaLang();
+applySidebarLang();                 /* 冷启动按当前语言渲染侧栏 UI */
 updateProg();
 console.log("[Lexi] 初始化完成 | 文章数:", ARTS.length,
   "| localStorage:", (()=>{ try{ return !!localStorage.getItem(LS_KEY); }catch(e){ return "不可用"; } })());
+
+/* ================= 半屏解析卡片（B 方案 + 半屏形态）=================
+   内容按已讨论的方向：完整原句不做减法、**…** 与 […] 只加标记、
+   logic bridge 用极度接地气的一句话讲清逻辑、文字上零语法术语。
+   契约：stripMarkers(replay) === quote（去掉标记后必须与原句逐字一致）。 */
+const SHEET_DATA=[
+  {
+    quote:"The question seemed narrow, yet the tool he forged that afternoon, the normal curve, now governs how we model everything from exam scores to the noise inside a radio signal.",
+    replay:"**The question seemed narrow**, yet **the tool he forged that afternoon**, [the normal curve], **now governs** how we model everything from exam scores to the noise inside a radio signal.",
+    bridge:"当年只是想算清楚赌钱该怎么分，结果顺手做出来的那个东西，今天连考试分数和收音机里的杂音都靠它来算。",
+    bridgeEn:"A small question about dice gave us a tool we now use everywhere.",
+    words:[
+      {word:"forged", gloss:"一点点做出来、造出来的", glossEn:"Made or shaped slowly by hand or by work."},
+      {word:"governs", gloss:"决定……该怎么算、怎么走", glossEn:"Decides how something works or is measured."}
+    ]
+  },
+  {
+    quote:"The gambler's fallacy is not stupidity; it is the brain applying a logic of causes to a world that, in this corner, has none.",
+    replay:"**The gambler's fallacy is not stupidity**; it is **the brain applying a logic of causes** to a world that, [in this corner], has none.",
+    bridge:"这不是人傻，是脑子习惯了凡事都有个原因，可偏偏在这件事上，真没有原因可找。",
+    bridgeEn:"Your brain keeps looking for a cause where there is not one.",
+    words:[
+      {word:"fallacy", gloss:"听着挺有道理、其实站不住的想法", glossEn:"An idea that feels right but is actually wrong."},
+      {word:"applying a logic of causes", gloss:"拿「凡事总有个原因」那套去套", glossEn:"Using the habit of expecting a reason for everything."}
+    ]
+  },
+  {
+    quote:"A statement like this coin probably lands heads has a precise meaning: among all possible outcomes, the heads branch carries a larger share of the total probability mass.",
+    replay:"A statement like [this coin probably lands heads] **has a precise meaning**: among all possible outcomes, **the heads branch carries a larger share** of the total probability mass.",
+    bridge:"所谓「大概会正面」，不是说硬币心里有数，而是把所有可能摊开看，正面那一摊占的地方更大。",
+    bridgeEn:"Probably heads just means the heads side takes more room than the tails side.",
+    words:[
+      {word:"probability mass", gloss:"所有可能性合起来的那份总量", glossEn:"The total amount shared out among all possible results."},
+      {word:"precise meaning", gloss:"一个不含糊、能算清楚的意思", glossEn:"A clear meaning you can actually measure."},
+      {word:"carries a larger share", gloss:"分到的那一份更大", glossEn:"Gets a bigger part of the whole."}
+    ]
+  },
+  {
+    quote:"The strange gift of large numbers is that chance, ignored one event at a time, becomes lawful in bulk.",
+    replay:"**The strange gift of large numbers** is that chance, [ignored one event at a time], **becomes lawful in bulk**.",
+    bridge:"一次一次看，全是碰运气；可凑够数量，整体反而规矩得吓人——讲的就是这个反差。",
+    bridgeEn:"One roll is pure luck, but a million rolls follow a rule.",
+    words:[
+      {word:"strange gift", gloss:"一个没想到会有的好处", glossEn:"A good thing you did not expect to get."},
+      {word:"ignored one event at a time", gloss:"一次只看一件，先不去管它", glossEn:"Looking at one event alone and skipping the rest."},
+      {word:"lawful in bulk", gloss:"量大之后，整体变得有规律可循", glossEn:"When there are a lot of them, the whole group follows a rule."}
+    ]
+  }
+];
+/* 预览演示：给第一篇补几枚词果，让消化页的 B 方案卡片有内容可看。
+   正式版的词果来自用户双击 / AI 萃取，不含这一段。 */
+function seedDemoWords(a){
+  if(!a) return;
+  if(Object.values(a.fruits).some(l=>l.some(f=>f.kind==="word"))) return;
+  SHEET_DATA.forEach(d=>{
+    const pi=a.paras.findIndex(p=>p.includes(d.quote));
+    if(pi<0) return;
+    d.words.forEach(w=>addFruit(a,pi,{kind:"word", word:w.word, src:"ai",
+      gloss:{cn:w.gloss,en:w.glossEn}, examples:[]}));
+  });
+}
+if(ARTS[0]) seedDemoWords(ARTS[0]);
+function stripMarkers(s){ return String(s||"").replace(/\*\*/g,"").replace(/\[|\]/g,""); }
+function sheetIndexOf(q){
+  const n=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+  const nq=n(q); if(!nq) return -1;
+  return SHEET_DATA.findIndex(d=>{
+    const nd=n(d.quote);
+    return nd===nq || nq.startsWith(nd.slice(0,32)) || nd.startsWith(nq.slice(0,32));
+  });
+}
+/* 先 esc 原文，再一次插入视觉标记 —— 不重演「<b> 被当正文印出来」那个 bug */
+function markReplay(s){
+  return esc(s)
+    .replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
+    .replace(/\[([^\]]+)\]/g,'<span class="clause">[$1]</span>');
+}
+
+let sheetTapTimer=0, sheetCur=null, sheetCurSent=null;
+const sheetMaskEl=document.getElementById("sheetMask");
+const sheetEl=document.getElementById("sheet");
+const shBody=document.getElementById("shBody");
+function closeSheet(){
+  sheetEl.classList.remove("on","drag"); sheetEl.style.transform="";
+  sheetMaskEl.classList.remove("on");
+  sheetCur=null; sheetCurSent=null;
+  clearSentOn();
+}
+function sheetT(en){
+  return en ? {
+    head:"Sentence", sub:"Para ", subTail:" · long sentence", close:"Close ▴",
+    lbl:"Analysis", full:"Full sentence", what:"What it means",
+    replay:"Structure · markers only, nothing removed", copy:"Copy",
+    legend:'<i>Bold</i> = the two ends that matter　·　<i>[ light ]</i> = the part tucked in between',
+    meta:"AI · para ", metaTail:" · half sheet"
+  } : {
+    head:"本句", sub:"第 ", subTail:" 段 · 长难句", close:"收起 ▴",
+    lbl:"解析", full:"本句 · 完整原句", what:"这句话在说什么",
+    replay:"关系重放 · 只加标记，不删一个词", copy:"拷贝本句",
+    legend:'<i>加粗</i>＝最要紧的两头　·　<i>[ 淡墨 ]</i>＝中间插进来的补充',
+    meta:"AI · 第 ", metaTail:" 段 · 半屏卡片"
+  };
+}
+function openSheet(k,q,pi){
+  const d=SHEET_DATA[k]; if(!d) return;
+  const en=LANG==="en", T=sheetT(en);
+  sheetCur={k,q,pi};
+  sheetEl.classList.remove("drag"); sheetEl.style.transform="";
+  document.querySelector(".sh-head .lbl").textContent=T.head;
+  document.getElementById("shClose").textContent=T.close;
+  document.getElementById("shSub").textContent=T.sub+(pi+1)+T.subTail;
+  /* 单语：CN 只给中文桥与中文释义，EN 只给英文桥与英文释义。
+     不再有「展开英文释义」这种要用户自己选翻译方式的控件。 */
+  const bridge=en?d.bridgeEn:d.bridge;
+  let html='<div class="b-card">'
+    +'<div class="b-bar"><span class="lbl">'+T.lbl+'</span><span class="n">'+d.words.length+'</span>'
+    +'<span class="copy-sent" id="shCopy">'+T.copy+'</span></div>'
+    +'<div class="b-current"><div class="b-cur-lbl">'+T.full+'</div>'
+    +'<div class="b-cur-q">'+esc(q)+'</div></div>'
+    +'<div class="b-sec"><div class="b-cur-lbl">'+T.what+'</div>'
+    +'<div class="b-bridge-one">'+esc(bridge)+'</div></div>'
+    +'<div class="b-sec"><div class="b-cur-lbl">'+T.replay+'</div>'
+    +'<div class="b-replay-lg">'+markReplay(d.replay)+'</div>'
+    +'<div class="b-legend">'+T.legend+'</div></div>';
+  d.words.forEach((w,i)=>{
+    const gloss=en?w.glossEn:w.gloss;
+    html+='<div class="b-item"><div class="b-num">'+String(i+1).padStart(2,"0")+'</div>'
+      +'<div class="b-main"><div class="b-lead">'+esc(w.word)+'</div>'
+      +'<div class="b-gloss">'+esc(gloss)+'</div></div></div>';
+  });
+  html+='<div class="b-meta">'+T.meta+(pi+1)+T.metaTail+'</div></div>';
+  shBody.innerHTML=html;
+  shBody.scrollTop=0;
+  document.getElementById("shCopy").onclick=ev=>copySentence(q,ev.currentTarget);
+  sheetMaskEl.classList.add("on");
+  sheetEl.classList.add("on");
+}
+/* Aa 面板换语时，开着的卡片即时重渲染；renderArticle 会重建 .sent，
+   所以顺手把命中句的高亮按 data-p / data-si 补回来。 */
+function refreshSheet(){
+  if(!sheetCur || !sheetEl.classList.contains("on")) return;
+  openSheet(sheetCur.k, sheetCur.q, sheetCur.pi);
+  let st=sheetCurSent;
+  if(st && !document.contains(st)){
+    st=document.querySelector('#article .sent[data-p="'+sheetCur.pi
+      +'"][data-si="'+sheetCurSent.dataset.si+'"]');
+    sheetCurSent=st;
+  }
+  if(st){ clearSentOn(); st.classList.add("on"); }
+}
+document.getElementById("shClose").onclick=closeSheet;
+sheetMaskEl.addEventListener("click",closeSheet);
+/* 遮罩 pointer-events:none，真实点击落在正文 → 由设备层接管关闭。
+   捕获阶段先记下「这次点击开始时卡片是否已开」：若本来没开（例如刚点了
+   「看个示例」把卡片打开），这次点击就不能反手把新开的卡片又关掉。 */
+let sheetOpenAtCapture=false;
+const sheetDev=document.getElementById("device");
+sheetDev.addEventListener("click",()=>{
+  sheetOpenAtCapture=sheetEl.classList.contains("on");
+},true);
+sheetDev.addEventListener("click",e=>{
+  if(!sheetOpenAtCapture) return;
+  if(e.target.closest("#sheet") || e.target.closest(".sent.key")) return;
+  if(e.target.closest("#aaPop") || e.target.closest(".top .aa")) return;   /* 调设置不该打断正在看的卡片 */
+  if(Date.now()<suppressClickUntil) return;
+  clearTimeout(sheetTapTimer);
+  closeSheet();
+});
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeSheet(); });
+
+/* 把手下拉关闭：跟手位移，>80px 松手即走，否则回弹 */
+let shDrag=null;
+const shGrab=document.getElementById("shGrab");
+shGrab.addEventListener("pointerdown",e=>{
+  shDrag={y:e.clientY,dy:0};
+  try{ shGrab.setPointerCapture(e.pointerId); }catch(err){}
+  sheetEl.classList.add("drag");
+},{passive:true});
+shGrab.addEventListener("pointermove",e=>{
+  if(!shDrag) return;
+  shDrag.dy=Math.max(0,e.clientY-shDrag.y);
+  sheetEl.style.transform="translateY("+shDrag.dy+"px)";
+},{passive:true});
+["pointerup","pointercancel"].forEach(t=>shGrab.addEventListener(t,()=>{
+  if(!shDrag) return;
+  const dy=shDrag.dy; shDrag=null;
+  sheetEl.classList.remove("drag"); sheetEl.style.transform="";
+  if(dy>80) closeSheet();
+},{passive:true}));
+
+
+/* ===== 目录抽屉：开合、手势、导入 ===== */
+const sbEl=document.getElementById("sidebar"),
+      sbMaskEl2=document.getElementById("sbMask"),
+      sbDev=document.getElementById("device");
+function openSidebar(on){
+  if(!sbEl) return;
+  sbEl.classList.toggle("on",on);
+  sbMaskEl2.classList.toggle("on",on);
+  sbDev.classList.toggle("sb-open",on);
+  const toc=document.getElementById("tocBtn");
+  if(toc) toc.classList.toggle("on",on);
+  if(on) renderSidebar();
+  else { const b=document.getElementById("sbImportBox"); if(b) b.classList.remove("on"); }
+}
+function closeSidebar(){ openSidebar(false); }
+sbMaskEl2.addEventListener("click",closeSidebar);
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeSidebar(); });
+
+/* 左缘右滑呼出 / 抽屉内左滑收起：只用 pointer 位移，不碰正文长按手势 */
+let sbSwipe=null, sbDrag=null;
+sbDev.addEventListener("pointerdown",e=>{
+  const r=sbDev.getBoundingClientRect();
+  if(e.clientX-r.left>26 || e.target.closest("#sidebar") || e.target.closest("#sheet")) return;
+  sbSwipe={x:e.clientX,y:e.clientY};
+},{passive:true});
+sbDev.addEventListener("pointermove",e=>{
+  if(sbSwipe && e.clientX-sbSwipe.x>62 && Math.abs(e.clientY-sbSwipe.y)<44){
+    openSidebar(true); sbSwipe=null;
+  }
+},{passive:true});
+["pointerup","pointercancel"].forEach(t=>sbDev.addEventListener(t,()=>{sbSwipe=null;},{passive:true}));
+sbEl.addEventListener("pointerdown",e=>{
+  if(!sbEl.classList.contains("on")) return;
+  sbDrag={x:e.clientX};
+},{passive:true});
+sbEl.addEventListener("pointermove",e=>{
+  if(sbDrag && sbDrag.x-e.clientX>62){ closeSidebar(); sbDrag=null; }
+},{passive:true});
+["pointerup","pointercancel"].forEach(t=>sbEl.addEventListener(t,()=>{sbDrag=null;},{passive:true}));
+
+/* + 导入新文章 → 就地展开输入框；粘贴纯文本即新建文章并进入阅读 */
+bindClick("sbAdd",()=>{
+  const b=document.getElementById("sbImportBox");
+  const on=b.classList.toggle("on");
+  if(on) document.getElementById("sbBody").focus();
+});
+bindClick("sbImportCancel",()=>document.getElementById("sbImportBox").classList.remove("on"));
+function doPasteImport(taId){
+  const ta=document.getElementById(taId), v=ta.value;
+  if(!v.trim()) return null;
+  const a=importPlain(v);
+  if(!a){ const er=document.getElementById("emptyErr");
+    if(er){ er.textContent=sbT("err"); er.style.display=""; } return null; }
+  ta.value="";
+  const er=document.getElementById("emptyErr"); if(er) er.style.display="none";
+  closeSidebar(); openArt(0);
+  return a;
+}
+bindClick("sbImportGo",()=>doPasteImport("sbBody"));
+bindClick("emptyGo",()=>doPasteImport("emptyBody"));
+bindClick("emptyDemo",()=>loadDemo(true));
+
+/* ===== 阅读顶栏：读起来隐去，轻触空白处唤回 =====
+   纯视觉位移（transform + opacity），sticky 占位保留 → 正文 scrollTop
+   一个像素都不动。四道互斥：长按吃掉的 click、卡片 / 抽屉 / Aa 浮层、
+   以及本身有动作的控件（长难句 / † / 果实区）都不抢。 */
+var topIgnoreUntil=0;
+let topIdle=0;
+const readTopEl=document.getElementById("readTop");
+function hideTop(){
+  if(!readTopEl) return;
+  readTopEl.classList.add("hide");
+  clearTimeout(topIdle); topIdle=0;
+}
+function armTop(){
+  clearTimeout(topIdle);
+  topIdle=setTimeout(hideTop,4200);            /* 静置 4.2s 自动收起 */
+}
+function wakeTop(){
+  if(!readTopEl) return;
+  readTopEl.classList.remove("hide");
+  updateTopGlass();                          /* 恢复阅读位置时玻璃态对齐 */
+  topIgnoreUntil=Date.now()+260;              /* 忽略 openArt 恢复滚动位置那一帧 */
+  armTop();
+}
+/* 轻触正文空白 → 唤回；点顶栏自身 → 保持可见 */
+articleEl.addEventListener("click",e=>{
+  if(e.defaultPrevented) return;              /* 长按触发后的 click 已被捕获阶段吃掉 */
+  if(Date.now()<suppressClickUntil) return;
+  if(document.getElementById("sheet").classList.contains("on")) return;
+  if(document.getElementById("sidebar").classList.contains("on")) return;
+  if(typeof aaOpen!=="undefined" && aaOpen) return;
+  if(e.target.closest(".sent.key, .dagger, .fruit-zone, .copy-sent")) return;
+  wakeTop();
+});
+if(readTopEl) readTopEl.addEventListener("click",wakeTop,true);
+
+/* ===== 双击屏幕顶部 → 置顶（回到文章开头）=====
+   热区 = 顶栏实际高度（含 env(safe-area-inset-top)），顶栏隐去时同样生效；
+   桌面走原生 dblclick，触屏走 340ms 双触；顶栏按钮不吃这个手势。 */
+var lastTopTap=0, lastTopDo=0;
+const readEl=document.getElementById("read");
+function inTopHot(e){
+  if(!readEl||!readTopEl) return false;
+  const y=e.clientY-readEl.getBoundingClientRect().top;
+  return y>=0 && y<=readTopEl.offsetHeight+10;
+}
+function scrollTopOfArticle(){
+  const now=Date.now(); if(now-lastTopDo<320) return; lastTopDo=now;
+  if(readEl) readEl.scrollTo({top:0, behavior:"smooth"});
+  wakeTop();
+}
+if(readEl){
+  readEl.addEventListener("dblclick",e=>{
+    if(inTopHot(e) && !(e.target.closest && e.target.closest("button, .nav-pill"))) scrollTopOfArticle();
+  });
+  readEl.addEventListener("pointerup",e=>{
+    if(e.pointerType==="mouse" || !inTopHot(e)) return;
+    if(e.target.closest && e.target.closest("button, .nav-pill")) return;
+    const now=Date.now();
+    if(now-lastTopTap<340){ scrollTopOfArticle(); lastTopTap=0; }
+    else lastTopTap=now;
+  }, {passive:true});
+}
+const sInEl=document.getElementById("sIn");
+if(sInEl){ sInEl.addEventListener("focus",wakeTop); sInEl.addEventListener("input",wakeTop); }
+</script>
+<!-- 冷启动引导：空文库显示空状态；已有文章直接打开第一篇。
+     ?demo=1 或点「载入示例文章」才放入示例，示例数据不污染正式文库。 -->
+<script>
+window.addEventListener("load", function(){
+  setTimeout(function(){
+    try{
+      if(/[?&]demo=1/.test(location.search)) loadDemo(true);
+      else if(ARTS.length) openArt(0);
+      else showEmpty();
+      renderLib();
+    }catch(e){ console.warn("[Lexi] 冷启动初始化:",e); }
+  }, 80);
+});
 </script>
 </body>
 </html>
