@@ -2011,6 +2011,27 @@ async function openSentence(sent){
   }
 
   // 3. 提取上下文（前一句、后一句）
+  // ===== 1. 先查缓存，如果查到了直接渲染，不发请求 =====
+  let cachedRes = null;
+  if (a.fruits && a.fruits[pi]) {
+    const found = a.fruits[pi].find(f => f.kind === 'sentence' && (f.quote === q || f.anchor === q.slice(0, 40)));
+    if (found && found.data) {
+      cachedRes = found.data;
+    }
+  }
+
+  // 如果命中了缓存，直接渲染并退出函数（不扣 Token）
+  if (cachedRes) {
+    if (body) renderSheetHTML(cachedRes, q);
+    return;
+  }
+
+  // ===== 2. 没命中缓存，显示“AI 正在解析” =====
+  if (body) {
+    body.innerHTML = '<div class="b-card"><div class="b-gloss"><span class="gen">AI 正在解析这句话</span></div></div>';
+  }
+
+  // ===== 3. 提取上下文并发起请求 =====
   let prev = "", next = "";
   const sents = splitSentences(a.paras[pi]);
   const realIdx = sents.findIndex(s => s.trim() === q.trim());
@@ -2019,41 +2040,96 @@ async function openSentence(sent){
     next = sents[realIdx + 1] || "";
   }
 
-  // 4. 发起真实请求
   try {
     const res = await deepseekChat(SENT_PROMPT(q, prev, next));
     
-    // 5. 渲染结果（复用你之前的样式）
-    if (body) {
-      body.innerHTML = `
-        <div class="b-card">
-          <div class="b-current">
-            <div class="b-cur-lbl">本句</div>
-            <div class="b-cur-q">${esc(res.quote || q)}</div>
-          </div>
-          <div class="b-sec">
-            <div class="b-replay-lg">${res.replay || ''}</div>
-            <div class="b-bridge-cn" style="margin-top:12px;">${esc(res.bridge || '')}</div>
-            ${res.bridgeEn ? `<div class="b-bridge-en">${esc(res.bridgeEn)}</div>` : ''}
-          </div>
-          ${(res.words && res.words.length) ? res.words.map(w => `
-            <div class="b-item">
-              <div class="b-main">
-                <div class="b-lead">${esc(w.word)}</div>
-                <div class="b-gloss">${esc(w.gloss || '')}</div>
-                ${w.glossEn ? `<div class="b-gloss" style="font-size:12px;">${esc(w.glossEn)}</div>` : ''}
-              </div>
-            </div>
-          `).join('') : ''}
-        </div>
-      `;
-    }
+    // ===== 4. 把 AI 的解析结果存入 fruits 缓存 =====
+    if (!a.fruits) a.fruits = {};
+    if (!a.fruits[pi]) a.fruits[pi] = [];
+    // 存起来，并打上 kind="sentence" 的标记
+    a.fruits[pi].push({ kind: 'sentence', quote: q, anchor: q.slice(0,40), data: res });
+    saveLexi(); // 写入 localStorage 持久化
+    
+    // ===== 5. 渲染结果 =====
+    if (body) renderSheetHTML(res, q);
+
   } catch (e) {
     console.warn("解析失败:", e);
     if (body) {
       body.innerHTML = `<div class="b-card"><div class="b-gloss"><span class="err-link">解析失败：${e.message || '网络错误'}</span></div></div>`;
     }
   }
+}
+
+// 辅助函数：把之前的 HTML 渲染抽离出来，方便复用
+function renderSheetHTML(res, q) {
+  const body = document.getElementById("shBody");
+  if (!body) return;
+  
+  // 1. 升级头部（图1的效果）
+  const shHead = document.querySelector(".sh-head");
+  if (shHead) {
+    const pi = sheetCurSent ? +sheetCurSent.dataset.p : 0;
+    shHead.innerHTML = `
+      <span class="lbl">本句</span>
+      <span class="sub">第 ${pi + 1} 段 · 长难句</span>
+      <span class="copy-sent" id="copySentBtn">拷贝本句</span>
+      <span class="close" id="shClose">收起 ▴</span>
+    `;
+    // 重新绑定关闭按钮和拷贝按钮事件
+    document.getElementById("shClose").addEventListener("click", () => {
+      document.getElementById("sheet").classList.remove("on");
+      document.getElementById("sheetMask").classList.remove("on");
+      clearSentOn();
+    });
+    document.getElementById("copySentBtn").addEventListener("click", () => {
+      navigator.clipboard.writeText(res.quote || q);
+      document.getElementById("copySentBtn").textContent = "✓ 已拷贝";
+      setTimeout(() => { document.getElementById("copySentBtn").textContent = "拷贝本句"; }, 1500);
+    });
+  }
+
+  // 2. 解析并替换 Markdown 标记（** 变加粗，[] 变淡色）
+  function parseMarks(str) {
+    if (!str) return '';
+    let safe = esc(str); // 先防 XSS
+    // 处理加粗 **
+    safe = safe.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+    // 处理方括号 []，注意转义过的括号
+    safe = safe.replace(/\[(.*?)\]/g, '<span class="clause">[$1]</span>');
+    return safe;
+  }
+
+  // 3. 组装卡片 HTML
+  body.innerHTML = `
+    <div class="b-card">
+      <div class="b-sec" style="padding-top:0; border-top:none;">
+        <div class="b-cur-lbl">本句 · 完整原句</div>
+        <div class="b-cur-q">${esc(res.quote || q)}</div>
+      </div>
+      
+      <div class="b-sec">
+        <div class="b-cur-lbl">这句话在说什么</div>
+        <div class="b-bridge-cn">${esc(res.bridge || '')}</div>
+        ${res.bridgeEn ? `<div class="b-bridge-en">${esc(res.bridgeEn)}</div>` : ''}
+      </div>
+
+      <div class="b-sec">
+        <div class="b-cur-lbl">关系重放 · 只加标记，不删一个词</div>
+        <div class="b-replay-lg">${parseMarks(res.replay)}</div>
+      </div>
+
+      ${(res.words && res.words.length) ? res.words.map(w => `
+        <div class="b-item">
+          <div class="b-main">
+            <div class="b-lead">${esc(w.word)}</div>
+            <div class="b-gloss">${esc(w.gloss || '')}</div>
+            ${w.glossEn ? `<div class="b-gloss" style="font-size:12px;color:var(--ink2);">${esc(w.glossEn)}</div>` : ''}
+          </div>
+        </div>
+      `).join('') : ''}
+    </div>
+  `;
 }
 articleEl.addEventListener("pointerdown",e=>{
   if(e.button && e.button!==0) return;              /* 只认主键 */
