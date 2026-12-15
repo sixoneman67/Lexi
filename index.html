@@ -3224,7 +3224,7 @@ window.addEventListener("load", function(){
    R1 视觉模型只做 OCR/整理/标题 → 确认态可改正文 → R2 纯文本 EXTRACT_PROMPT
    正文是唯一事实源；图片不进 localStorage；api/lexi.js 不动。
    ========================================================================== */
-const VISION_MODEL="deepseek-flash";
+const VISION_MODEL="deepseek-v4-flash-vision-exp";
 const MAX_PHOTOS=3;
 const OCR_RULES=`你是印刷英文文章的转录员。只输出整理后的文章正文，不要 JSON、不要解释、不要 markdown。
 1. 段与段之间空一行；每段段首标注 [1] [2] [3] … 依次递增，序号后空一格再写正文。
